@@ -1,10 +1,18 @@
 # TLL
 
+TLL 是我从 [Trellis](https://github.com/mindfold-ai/trellis) 拉取源码后，
+根据自己的使用需求单独简化、独立维护的版本。
+
 保留 Task / PRD / Plan / Trace 的轻量协作层。适用于跨 coding agent、
 跨设备、跨人员接续工作；Git 是共享载体，不是后台同步服务。
 
 原版基线与版权见 [UPSTREAM.md](UPSTREAM.md)、[LICENSE](LICENSE)、
 [COPYRIGHT](COPYRIGHT)。这是独立且不兼容旧命令的 fork，不覆盖原版 trellis。
+
+本仓库保留上游历史，并区分两个分支：
+
+- `main`：与上游 `mindfold-ai/trellis:main` 同步，保留原版实现。
+- `tll-lite`：维护我自己的简化版本；本文档介绍此分支。
 
 ## 使用
 
