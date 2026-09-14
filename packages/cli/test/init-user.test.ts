@@ -31,6 +31,28 @@ it("registers the Git username locally without creating sessions or granting per
   expect(readText(root, ".tll/config.yaml")).not.toContain("Git User");
 });
 
+it("initializes migrated Trellis projects without replacing legacy ignore rules", () => {
+  writeAtomic(root, ".trellis/config.yaml", "schemaVersion: 1\nproduct: trellis-lite\n");
+  writeAtomic(root, ".trellis/.gitignore", "# Legacy runtime\r\n.developer\r\n.runtime/\r\n**/*.pyc\r\n");
+  writeAtomic(root, ".trellis/.runtime/session.json", "{}\n");
+  writeAtomic(root, ".trellis/module.pyc", "legacy cache fixture\n");
+  expect(run(["migrate", "--rename-directory", "--apply"]).status).toBe(0);
+  expect(run(["migrate", "--apply"]).status).toBe(0);
+  const migratedIgnore = fs.readFileSync(path.join(root, ".tll/.gitignore"));
+  expect(readText(root, ".tll/.lite-templates.json")).toBeNull();
+  const preview = run(["init", "--dry-run"]);
+  expect(preview.status).toBe(0);
+  expect(preview.data.conflicts).toEqual([]);
+  expect(readText(root, ".tll/.local/user.json")).toBeNull();
+  expect(readText(root, ".tll/.lite-templates.json")).toBeNull();
+  expect(run(["init"]).status).toBe(0);
+  expect(fs.readFileSync(path.join(root, ".tll/.gitignore"))).toEqual(migratedIgnore);
+  expect(git(root, ["status", "--porcelain", "--ignored", "--untracked-files=all", "--", ".tll/.local/user.json", ".tll/.runtime/session.json", ".tll/module.pyc"]).split("\n"))
+    .toEqual(["!! .tll/.local/user.json", "!! .tll/.runtime/session.json", "!! .tll/module.pyc"]);
+  expect(run(["init"]).data.changed).toEqual([]);
+  expect(run(["update"]).data.changed).toEqual([]);
+});
+
 it("supports -u and --user, preserves registration on repeat init and update", () => {
   expect(run(["init", "-u", "lomoyun"]).status).toBe(0);
   expect(run(["init"]).data.changed).toEqual([]);

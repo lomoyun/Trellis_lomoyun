@@ -35,6 +35,21 @@ it("accepts quoted YAML product values and preserves custom project knowledge", 
   expect(readText(root, ".tll/project.md")).toContain("Keep me");
 });
 
+it("preserves custom ignore rules during preview, init and repeated updates", () => {
+  install(root);
+  const custom = "/.local/\r\n# Keep project-specific rules\r\n.runtime/\r\n*.tmp";
+  writeAtomic(root, ".tll/.gitignore", custom);
+  const manifestBefore = readText(root, ".tll/.lite-templates.json");
+  const preview = install(root, { dryRun: true });
+  expect(preview.conflicts).toEqual([]);
+  expect(readText(root, ".tll/.gitignore")).toBe(custom);
+  expect(readText(root, ".tll/.lite-templates.json")).toBe(manifestBefore);
+  install(root);
+  expect(readText(root, ".tll/.gitignore")).toBe(custom);
+  expect(install(root).changed).toEqual([]);
+  expect(install(root, { dryRun: true }).changes).toEqual([]);
+});
+
 it("upgrades old Lite blocks and cursor rules while preserving user text and platform selection", () => {
   const oldEntry = ENTRY.replaceAll(".tll/", ".trellis/").replace("# TLL", "# Trellis Lite").replace("TLL stores", "Trellis stores");
   const block = `<!-- TRELLIS-LITE:START -->\n${oldEntry}<!-- TRELLIS-LITE:END -->`;

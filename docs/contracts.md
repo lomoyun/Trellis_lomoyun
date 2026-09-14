@@ -131,6 +131,9 @@ siblings. Only manifest-hash-matching old runtime files are deleted; modified
 or ambiguous entries block migration or are reported for manual cleanup.
 The same template planner serves init and update. User-modified templates are
 not overwritten; user content outside managed Markdown blocks is preserved.
+Existing .tll/.gitignore rules are retained during init/update, including those
+inherited from Trellis migration; they are not replaced by the default template.
+The core write path continues to maintain the /.local/ ignore rule.
 
 Automatic legacy detachment covers the priority hook shapes and the Pi extension;
 manifest-owned Claude/Codex/Cursor/OpenCode/Pi/OMP/shared runtime files are handled.

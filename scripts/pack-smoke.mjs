@@ -59,6 +59,12 @@ try {
     "Report implementation, verification, TLL status, commit and push separately",
     "Never auto-push",
   ]) assert(entry.includes(instruction), `Packed entry missing: ${instruction}`);
+  const ignorePath = path.join(project, ".tll/.gitignore");
+  const customIgnore = "/.local/\n# Retained legacy rules\n.runtime/\n*.tmp\n";
+  fs.writeFileSync(ignorePath, customIgnore);
+  assert.deepEqual(tll(["update", "--dry-run"]).conflicts, []);
+  tll(["update"]);
+  assert.equal(fs.readFileSync(ignorePath, "utf8"), customIgnore);
   const task = tll(["task", "new", "Packed task", "--id", "packed"]);
   assert.equal(task.meta.id, "packed");
   assert.equal(task.meta.creator, "smoke");
@@ -75,7 +81,7 @@ try {
   assert.deepEqual(tll(["update", "--dry-run"]).changes, []);
   const manifest = JSON.parse(fs.readFileSync(path.join(installed, "package.json"), "utf8"));
   assert.equal(manifest.dependencies["@trellis-lite/core"], "0.1.0");
-  console.log(JSON.stringify({ status: "passed", installMode: "prefer-offline", privateCoreOverride: true, sharedFiles, nativeDelegationGuidance: true, packed: packed.map((item) => ({ name: item.name, files: item.files.length })) }, null, 2));
+  console.log(JSON.stringify({ status: "passed", installMode: "prefer-offline", privateCoreOverride: true, sharedFiles, nativeDelegationGuidance: true, customIgnorePreserved: true, packed: packed.map((item) => ({ name: item.name, files: item.files.length })) }, null, 2));
 } finally {
   await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

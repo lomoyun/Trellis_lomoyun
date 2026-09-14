@@ -62,8 +62,10 @@ export function planInstall(root: string, options: { platforms?: string[]; hooks
   for (const item of platforms) if (!PLATFORMS.some((id) => id === item)) throw new LiteError("INVALID_PLATFORM", item);
   const plan: InstallPlan = { changes: [], conflicts: [], warnings: [] };
   const desired: Record<string, string> = {};
-  for (const [key, text] of Object.entries(BASE)) {
+  for (const [key, template] of Object.entries(BASE)) {
     const old = readText(root, key);
+    // 旧 Trellis 和用户自定义的忽略规则保留；core 写入流程维护 /.local/。
+    const text = key === ".tll/.gitignore" ? old ?? template : template;
     if (old !== null && old !== text && manifest.hashes[key] !== hash(old)) {
       // project/config 是用户知识，不以模板升级覆盖。
       if (!key.endsWith("project.md") && !key.endsWith("config.yaml")) plan.conflicts.push(`Modified template: ${key}`);
