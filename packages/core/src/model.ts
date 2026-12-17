@@ -1,6 +1,8 @@
 export const SCHEMA = 1 as const;
 export const STATUSES = ["draft", "doing", "blocked", "done", "cancelled"] as const;
 export type Status = (typeof STATUSES)[number];
+export const CONTEXT_VIEWS = ["execute", "verify", "full"] as const;
+export type ContextView = (typeof CONTEXT_VIEWS)[number];
 export type JsonObject = Record<string, unknown>;
 
 export interface TaskMeta extends JsonObject {
@@ -15,7 +17,7 @@ export interface TaskMeta extends JsonObject {
 }
 
 export interface Task {
-  format: "quick" | "standard" | "legacy";
+  format: "quick" | "standard";
   meta: TaskMeta;
   prd: string;
   plan: string;
@@ -35,10 +37,21 @@ export interface Session {
   id: string;
   actor: Actor;
   task?: string;
+  view?: ContextView;
 }
 
-export const EVENT_TYPES = ["checkpoint", "decision", "milestone", "block", "verify", "handoff", "done", "native-goal"] as const;
+export const EVENT_TYPES = [
+  "checkpoint",
+  "decision",
+  "milestone",
+  "block",
+  "verify",
+  "handoff",
+  "done",
+  "native-goal",
+] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
+
 export interface CheckpointInput {
   schemaVersion: 1;
   key: string;
@@ -61,35 +74,42 @@ export interface TraceEvent extends CheckpointInput {
   collected?: JsonObject;
 }
 
-export class LiteError extends Error {
+export class PinniError extends Error {
   constructor(public code: string, message: string) {
     super(message);
-    this.name = "LiteError";
+    this.name = "PinniError";
   }
 }
 
 export function object(value: unknown): JsonObject {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new LiteError("INVALID_DATA", "Expected an object");
+    throw new PinniError("INVALID_DATA", "Expected an object");
   }
   return value as JsonObject;
 }
 
 export function requiredText(value: unknown, label: string): string {
   if (typeof value !== "string" || !value.trim()) {
-    throw new LiteError("INVALID_DATA", `${label} must be a nonempty string`);
+    throw new PinniError("INVALID_DATA", `${label} must be a nonempty string`);
   }
   return value;
 }
 
 export function status(value: unknown): Status {
-  if (!STATUSES.some((item) => item === value)) throw new LiteError("INVALID_STATUS", String(value));
+  if (!STATUSES.some((item) => item === value)) throw new PinniError("INVALID_STATUS", String(value));
   return value as Status;
+}
+
+export function contextView(value: unknown): ContextView {
+  if (!CONTEXT_VIEWS.some((item) => item === value)) {
+    throw new PinniError("INVALID_VIEW", `Expected view in ${CONTEXT_VIEWS.join("|")}, got: ${String(value)}`);
+  }
+  return value as ContextView;
 }
 
 export function metadata(value: unknown): TaskMeta {
   const data = object(value);
-  if (data.schemaVersion !== SCHEMA) throw new LiteError("UNSUPPORTED_SCHEMA", "Task schema must be 1");
+  if (data.schemaVersion !== SCHEMA) throw new PinniError("UNSUPPORTED_SCHEMA", "Task schema must be 1");
   for (const field of ["id", "title", "creator", "owner", "createdAt", "updatedAt"]) requiredText(data[field], field);
   status(data.status);
   return data as TaskMeta;
@@ -97,9 +117,9 @@ export function metadata(value: unknown): TaskMeta {
 
 export function checkpointInput(value: unknown): CheckpointInput {
   const data = object(value);
-  if (data.schemaVersion !== SCHEMA) throw new LiteError("UNSUPPORTED_SCHEMA", "Input schema must be 1");
+  if (data.schemaVersion !== SCHEMA) throw new PinniError("UNSUPPORTED_SCHEMA", "Input schema must be 1");
   for (const field of ["key", "summary", "expectedRevision"]) requiredText(data[field], field);
-  if (!EVENT_TYPES.some((item) => item === data.type)) throw new LiteError("INVALID_EVENT", "Unknown event type");
+  if (!EVENT_TYPES.some((item) => item === data.type)) throw new PinniError("INVALID_EVENT", "Unknown event type");
   if (data.evidence !== undefined) object(data.evidence);
   return data as unknown as CheckpointInput;
 }

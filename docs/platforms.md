@@ -1,60 +1,20 @@
-# Platform integration boundary
+# Pinni Platform Integration & Multi-Agent Collaboration Boundary
 
-The platform registry retains 22 platform IDs. These are metadata and fallback
-instructions, not 22 independently verified integrations. All can consume shared
-AGENTS.md / tll context manually. Codex reads AGENTS.md; Claude gets a CLAUDE.md
-pointer; Cursor gets a short rule. No generated subagents or process supervisors.
+## Shared Entry & No-Pinni Boundaries
 
-The shared entry leads with main-agent delivery ownership, independent Task scope/
-acceptance, mandatory review, non-overlapping parallel writes and truthful evidence.
-It distinguishes finished/tests passed/committed/pushed, forbids auto-push and private
-reasoning/raw chat/secrets in records, and excludes read-only work from Task lifecycle.
+Pinni retains 22 platform IDs in `pinni platforms` as metadata. All hosts consume the shared plain-Chinese `AGENTS.md` (≤ 3 KiB, no hardcoded model names) and manual `pinni context` / `pinni recall` / `pinni read`. Claude additionally receives a short `CLAUDE.md` pointer block; Cursor receives `.cursor/rules/pinni.mdc`.
 
-Default to direct execution. Delegate only independent work with a clear net benefit
-after dispatch, context transfer and review costs. Native subagents must use model
-`gpt-5.6-sol` with reasoning effort `xhigh`. If unavailable or unconfirmable, report
-once and continue with the main agent, without substitution. At most two subagents
-run concurrently, with no
-recursion and stricter host/user limits taking precedence. Extra CLI processes must
-not simulate delegation. Dispatch, notifications, waiting and cancellation belong
-to the host. TLL adds no scheduler, listener, commands, configuration or custom agent
-files; the model choice is an instruction, not a host-setting change or live validation.
+Read-only inquiries, running tests/builds, explicit standalone Git operations, small 1–2 file low-risk edits, and standalone knowledge updates to `.pinni/spec/` bypass the Task lifecycle completely.
 
-The main agent assigns non-overlapping write scopes and a code baseline, then
-accepts the actual diff, requirement fit, versioned test evidence and integration
-impact. Subagents implement and self-test locally, but do not mutate any TLL state,
-commit/push or delegate. Delegation is an existing Task's Plan step;
-the main agent records dispatch and acceptance with existing checkpoint/evidence.
-Checkpoint performs no checks, and finish has no enforced acceptance gate. These
-are instruction-layer responsibilities, not runtime enforcement or proof that a
-host has passed live acceptance.
+## Multi-Agent Orchestration (`pinni guide collaboration`)
 
-The supplied entry requires Tasks for every repository change, including small edits,
-but performs registration/session/binding operations only when needed. Current context,
-successful command revisions and adequate Plans are reused. Small uninterrupted Tasks
-normally need one final evidence checkpoint, then finish; intermediate records cover
-material decisions, scope changes, blockers and recovery-relevant milestones.
+Detailed large-task orchestration guidance is built into the CLI (`pinni guide collaboration --text`) rather than duplicated into project repositories:
 
-Opt-in hooks use a project-local settings entry invoking `tll hook --platform`.
-The CLI must already be available on the host PATH, and the host must approve
-the hook. No global settings or feature flags are silently changed.
+- For normal tasks, the main agent executes directly.
+- For large, modular tasks on subagent-capable hosts, the main agent acts as orchestrator and independent reviewer: it freezes shared interfaces/contracts, dispatches independent clean-context workers with disjoint write scopes, verifies actual diffs and integration tests, and owns all `.pinni/` mutations and authorized Git actions.
+- Model tier and reasoning effort are chosen dynamically per subtask risk (same-tier + high effort for high-risk core logic; next-tier code model + medium effort for standard modules; lightweight/next-tier + low effort for mechanical/test/doc work; graceful fallback to host default when unsupported).
+- Two consecutive implementation failures on the same subtask trigger circuit-breaker takeover by the main agent.
 
-| Host | Config | Event | Output |
-| --- | --- | --- | --- |
-| Codex | .codex/hooks.json | SessionStart | hookSpecificOutput.additionalContext |
-| Claude Code | .claude/settings.json | SessionStart | hookSpecificOutput.additionalContext |
-| Cursor | .cursor/hooks.json | sessionStart | additional_context |
+## Opt-in Read-Only Hooks
 
-Hook adapters read existing native-session mappings but never create one. In
-write mode, `session new --native-session` explicitly stores a mapping under
-.local/native. Missing binding returns candidates rather than guessing. No raw
-chat or native goal database is accessed. Session UUIDs, not native IDs, appear
-in shared trace paths.
-
-The shape was checked against the official
-[Codex hooks documentation](https://developers.openai.com/codex/hooks),
-[Claude Code hooks reference](https://code.claude.com/docs/en/hooks) and
-[Cursor hooks documentation](https://cursor.com/docs/hooks) on 2026-09-07.
-Fixture tests verify emitted JSON and no writes. They do not prove hook approval,
-PATH availability or model-visible injection in a real host. Those remain
-separate live-host acceptance items.
+`pinni init --hooks` registers read-only `SessionStart` / `sessionStart` hooks invoking `pinni hook --platform <claude|codex|cursor>`. Hooks never write state, never invent sessions, and honor `PINNI_CONTEXT_VIEW` or a bound session's `view` (`execute` | `verify` | `full`). Live-host verification remains separate from automated fixture tests.

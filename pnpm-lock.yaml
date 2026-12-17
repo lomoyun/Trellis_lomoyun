@@ -10,7 +10,7 @@ importers:
 
   packages/cli:
     dependencies:
-      '@trellis-lite/core':
+      '@pinni/core':
         specifier: workspace:*
         version: link:../core
       commander:

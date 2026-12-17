@@ -1,9 +1,9 @@
 {
-  "name": "@trellis-lite/core",
+  "name": "@pinni/core",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Portable task, plan and trace storage",
+  "description": "Pinni core: portable task, knowledge, context view and trace storage",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {

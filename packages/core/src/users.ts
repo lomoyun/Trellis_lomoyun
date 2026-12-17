@@ -1,14 +1,15 @@
-import { assertNamespace, json, readText } from "./files.js";
-import { LiteError, object, requiredText } from "./model.js";
+import { PINNI_DIR, json, readText } from "./files.js";
+import { PinniError, object, requiredText } from "./model.js";
 
-const USER_FILE = ".tll/.local/user.json";
+const USER_FILE = `${PINNI_DIR}/.local/user.json`;
 
 export function readLocalUser(root: string): string | undefined {
-  assertNamespace(root);
   const text = readText(root, USER_FILE);
   if (text === null) return undefined;
   const data = object(JSON.parse(text));
-  if (data.schemaVersion !== 1) throw new LiteError("INVALID_USER", "Unknown local user version; register with tll init -u <name>");
+  if (data.schemaVersion !== 1) {
+    throw new PinniError("INVALID_USER", "Unknown local user version; register with pinni init -u <name>");
+  }
   return requiredText(data.name, "local user name").trim();
 }
 

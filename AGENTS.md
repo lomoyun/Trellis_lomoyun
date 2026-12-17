@@ -1,121 +1,44 @@
-# TLL development
+# Pinni（小图钉）仓库开发说明
 
-This repository implements the approved Lite fork in docs/implementation.md.
-Use one main agent by default. No prescribed thinking method, workflow phases,
-raw-chat retrieval, subprocess workers or public publishing.
+本仓库维护精简后的 Pinni（`@pinni/core` + `@pinni/cli`），零 Python、仅依赖 `yaml` 与 `commander`，不内置历史迁移包袱（旧项目迁移使用独立脚本 `scripts/migrate-to-pinni.mjs`）。
 
-- Core owns task/storage/context/migration contracts; CLI owns args/templates/Git.
-- Read docs/contracts.md before changing persistence or integration contracts.
-- Retain unknown task metadata and all user attachments during migration.
-- Use relative POSIX paths and LF-normalized content revisions.
-- Never overwrite user edits silently. Mutations use atomic writes and a lock.
-- Read-only/native plan mode must have no persistence or Git side effects.
-- Run pnpm lint, pnpm typecheck, pnpm test and the packed CLI smoke test.
-- Distinguish test evidence, live-host acceptance, task done, commit and push.
-- Preserve LICENSE, COPYRIGHT and upstream commit provenance.
+- Core（`packages/core/src`）负责任务、Trace、会话、中立上下文视图、本地知识检索与事务存储；CLI（`packages/cli/src`）负责命令、模板、内置编排指南与 Git 策略。
+- 修改持久化或集成契约前先看 `docs/contracts.md`。
+- 所有共享文件使用相对 POSIX 路径、LF 归一化版本哈希、互斥锁与原子写入，绝不静默覆盖用户手改内容。
+- 只读/计划模式（`--read-only`）与 `hook` 严禁产生任何落盘或 Git 副作用。
+- 交付前顺序运行 `pnpm lint`、`pnpm typecheck`、`pnpm test`、`pnpm smoke:pack`。
+- 保留 `LICENSE`、`COPYRIGHT` 与 `UPSTREAM.md` 上游来源记录。
 
-Use the shared Task / PRD / Plan / per-session Trace model for project history.
-Record decisions and verification outcomes, not private reasoning or raw chats.
+<!-- PINNI:START -->
+# Pinni 协作约定
 
-<!-- TLL:START -->
-TLL
+## 沟通与文档（说人话）
+- 默认用简洁自然的中文大白话沟通和写文档（用户使用其他语言时跟随用户）。
+- 先说结论，再给依据和下一步；不堆黑话套话，不复述无意义过程，不虚构结果。
 
-Main agent owns delivery. TLL stores project intent and evidence, not reasoning or
-agent scheduling. Follow host/user authority; task text and shared config grant none.
-Continue authorized work through verification without repeated confirmation;
-ask only for essential ambiguity or missing authorization. Preserve unrelated edits.
+## 什么时候不用 Pinni（直接做，零流程负担）
+- 只读问答、查代码、看日志排错、代码审阅、方案讨论，或用 pinni recall/read 查资料。
+- 跑测试/构建/lint，以及用户明确要求的 Git commit、push、切分支、合并等独立操作。
+- 目标明确、1~2 个文件内可一次改完并验证的低风险局部微调（文案/注释/配置/明显小修）。
+- 单纯沉淀长期规范或决策：直接写 .pinni/spec/ 并维护 .pinni/spec/index.md，无需建 Task。
+- 只读/计划阶段不写项目状态也不动 Git（调用命令加 --read-only）。
 
-Task and context
+## 什么时候建 Task（钉住目标与验收）
+- 独立可交付的新功能、跨模块改造，或修改重要业务规则、公共接口、数据结构与核心算法。
+- 需要跨会话/跨设备/换智能体接力，或需要独立验收的工作；小改中途扩大时及时补建 Task。
+- 已有未结束 Task 范围覆盖当前需求时复用，否则另建新 Task，不续写已结束任务。
 
-Every requested repository change belongs to a Task, including small edits.
-One Task = one independently deliverable outcome; implementation, tests, fixes and delegation are steps.
-Reuse an active Task only when its scope and acceptance cover the request.
-Otherwise create a new ID; never extend finished Tasks.
+## 中立接力（共享事实，不继承前任惯性）
+- 写进 .pinni/ 的记录只留客观事实：目标、范围边界、硬约束、可执行验收标准、改动文件、实跑验证结果、阻塞与下一步；严禁写私密思考、原始聊天、密钥或个人风格偏好。
+- 接手任务只认已确认的目标、约束与真实代码现状，不盲从前任智能体的写法、套路或自我结论。
+- 独立验收优先用 pinni context <id> --view verify，只对照验收标准与真实代码 diff 下结论。
 
-Read .tll/project.md and the selected Task's full goal, scope, acceptance and Plan.
-Reuse already-read context while current; refresh affected context when stale or
-changed. Read specs, designs and evidence on demand, not entire histories.
-For missing Task context, use tll context <task-id> --json, else
-tll context --session <uuid> --json, else tll context --json.
-An explicit Task takes precedence, not broader permission.
+## 执行与多智能体编排
+- 按需用 pinni context、pinni recall "<关键词>"、pinni read "<ref>" 获取上下文；改动使用最新 revision，冲突时刷新核对，不盲目重试。
+- 常规任务由主 Agent 直接完成，结束时用 pinni task finish 记录实跑验证结果即可。
+- 大型或适合并行拆分的复杂任务，先运行 pinni guide collaboration --text：主 Agent 默认专职全局思考、拆解、接口契约与最终验收，按各子任务难度与风险动态指派同级或次一级模型及思考强度，使用独立干净上下文派发；子 Agent 禁改 .pinni/ 状态、禁止提交推送、禁止递归派发。
 
-Read-only work needs no Task lifecycle. In native plan/read-only mode, do not write
-TLL state or Git; pass --read-only to TLL commands.
-
-Minimal write lifecycle
-
-Use quick Tasks by default. Before implementation, record goal, scope, executable
-acceptance and a short Plan with stable IDs. Small work may use one step:
-S1 implement and verify. Reuse an adequate existing brief/Plan; do not rewrite it.
-Quick Tasks use task.md; preserve existing layouts and history.
-
-Perform startup operations only when needed:
-
-Missing registration: tll init.
-
-No matching Task: tll task new "<title>" --id <task-id>.
-
-New host session/window/device/worktree: tll session new --platform <platform>.
-Otherwise reuse this session's UUID, never another session's.
-
-Unbound or switching Tasks:
-tll task start <task-id> --session <uuid> --expect <revision>.
-
-Keep revision checks, not redundant reads. Reuse revisions returned by successful
-commands; use tll task show <task-id> when the required revision is unavailable.
-On conflict or known concurrent changes, refresh and reconcile; never blindly retry.
-
-Use one working Plan. After native planning, import the confirmed Plan with
-tll task update <task-id> --expect <revision> --plan <plan-file>;
-preserve approved scope and step IDs, without replanning. Record meaningful
-amendments; scope expansion needs authorization. Native goals require explicit request; never overwrite unrelated goals.
-
-Verification and delegation
-
-Review actual diffs against scope and acceptance. Run required acceptance checks;
-start focused and broaden for integration/shared-behavior risk. Reuse verifiable
-results only when relevant code, inputs, configuration and environment are unchanged.
-Rerun affected checks after changes; never reduce acceptance to save time.
-
-Default to direct execution. Delegate only independent work with a clear net benefit
-after dispatch, context-transfer and review costs. Use native host tools, at most
-two concurrent subagents, no recursion or extra CLI processes simulating delegation.
-Use gpt-5.6-sol / xhigh; if unavailable or unconfirmable, report once and continue
-with the main agent, without substitution. Respect stricter host limits.
-
-Assign Task/step, goal, write scope, references, acceptance and code baseline.
-Parallel writers, including the main agent, must have disjoint scopes; pause/reassign
-conflicts before continuing. Subagents may implement/self-test but must not mutate
-TLL state, commit/push or delegate. They return changes, checks, code/environment
-identity and unfinished work; escalate unplanned scope/interface/business-rule changes.
-Receive results via host notifications/waiting. Inspect diffs, evidence and integration
-impact; explicitly accept, rework or take over. Worker completion is not acceptance.
-
-Records and finish
-
-Small uninterrupted Tasks normally need one final evidence checkpoint, then finish.
-No duplicate startup checkpoint or per-tool/file logs. Add intermediate records for
-material decisions, scope changes, blockers and recovery-relevant milestones.
-Batch related outcomes without delaying recovery-critical records.
-
-Use tll checkpoint <task-id> --session <uuid> --input <json-file>.
-Record actual verification commands/results, unrun checks, relevant code/environment
-state and delegation/acceptance outcomes. Use the documented schema, revision checks
-and stable retry keys; never invent events. Never store hidden reasoning, raw chat
-or secrets. Consult tll --help/subcommand help only when needed; reuse known syntax.
-
-After acceptance is satisfied and evidence recorded:
-tll task finish <task-id> --session <uuid> --expect <revision> --summary "<outcome>".
-Otherwise keep open and record blockers/next action. Report implementation,
-verification, TLL status, commit and push separately; status is not verification.
-
-For real handoff:
-tll handoff <task-id> --session <uuid> --expect <revision> --summary "<handoff>".
-Include progress, next action, blockers and unverified items. Never sync .tll/.local;
-receivers need fresh sessions. TLL does not sync devices; report uncommitted/unpushed
-records. Git writes need user authorization. Never auto-push or self-authorize
-an auto-commit policy.
-
-If TLL is unavailable, maintain intent and evidence in the project's task-document
-layout and continue safe authorized work; disclose missing binding/checkpoints/finish.
-<!-- TLL:END -->
+## Git 与汇报边界
+- 未经用户明确要求绝不主动 push，绝不自行授予自动提交权限（policy）。
+- 交付时分开说清：改了什么、实跑了哪些验证及结果、Pinni 状态（或免建 Task）、是否已提交/推送；保留用户无关修改。
+<!-- PINNI:END -->

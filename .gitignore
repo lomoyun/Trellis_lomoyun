@@ -13,3 +13,7 @@ coverage/
 .codegraph/
 .cache/
 .DS_Store
+
+# >>> PINNI:START >>>
+.pinni/.local/
+# <<< PINNI:END <<<

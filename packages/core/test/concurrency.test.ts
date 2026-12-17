@@ -6,8 +6,12 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { bindSession, createSession, createTask, readTrace, writeAtomic } from "../src/index.js";
 
 let root: string;
-beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "tll-concurrency-")); });
-afterEach(async () => { await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "pinni-concurrency-"));
+});
+afterEach(async () => {
+  await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 
 function writer(args: string[]): Promise<number | null> {
   const script = `import {checkpoint,readSession} from ${JSON.stringify(new URL("../dist/index.js", import.meta.url).href)};
@@ -24,9 +28,11 @@ for (let attempt=0; attempt<100; attempt++) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["--input-type=module", "-e", script, ...args], { windowsHide: true, stdio: "pipe" });
     let stderr = "";
-    child.stderr.on("data", (chunk: Buffer) => { stderr += chunk.toString(); });
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
     child.on("error", reject);
-    child.on("exit", (code) => code === 0 ? resolve(code) : reject(new Error(stderr)));
+    child.on("exit", (code) => (code === 0 ? resolve(code) : reject(new Error(stderr))));
   });
 }
 
@@ -39,6 +45,6 @@ it("serializes independent processes appending to the same session trace", async
 });
 
 it("does not steal a lock just because its timestamp is old", async () => {
-  writeAtomic(root, ".tll/.local/locks/project.lock", '{"pid":1,"at":"2000-01-01"}');
+  writeAtomic(root, ".pinni/.local/locks/project.lock", '{"pid":1,"at":"2000-01-01"}');
   expect(() => createTask(root, { title: "No", actor: "alice" })).toThrow("another writer");
 });
