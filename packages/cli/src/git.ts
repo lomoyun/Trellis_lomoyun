@@ -1,9 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { LiteError } from "@trellis-lite/core";
+import { LiteError } from "@pinni/core";
 
 export function git(root: string, args: string[]): string {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") || key === "GIT_EXEC_PATH"));
-  const result = spawnSync("git", ["--literal-pathspecs", "-c", "core.quotepath=false", "-c", "i18n.logOutputEncoding=UTF-8", ...args], { cwd: root, env, encoding: "utf8", windowsHide: true, timeout: 30_000 });
+  const checkIgnore = args[0] === "check-ignore";
+  const flags = checkIgnore ? [] : ["--literal-pathspecs"];
+  const result = spawnSync("git", [...flags, "-c", "core.quotepath=false", "-c", "i18n.logOutputEncoding=UTF-8", ...args], { cwd: root, env, encoding: "utf8", windowsHide: true, timeout: 30_000 });
+  if (checkIgnore && result.status === 1) return "";
   if (result.error || result.status !== 0) throw new LiteError("GIT_FAILED", result.error?.message ?? result.stderr.trim());
   return result.stdout.trimEnd();
 }
@@ -22,4 +25,62 @@ export function gitHead(root: string): string | null {
 
 export function stagedPaths(root: string): string[] {
   return git(root, ["diff", "--cached", "--name-only", "-z"]).split("\0").filter(Boolean);
+}
+
+export interface GitDiffFile {
+  path: string;
+  added: number | null;
+  deleted: number | null;
+}
+
+export interface GitDiffSummary {
+  baseCommit: string;
+  headCommit: string | null;
+  changedFiles: GitDiffFile[];
+  untrackedFiles: string[];
+  truncated: boolean;
+}
+
+function isPinniPath(file: string): boolean {
+  return file === ".pinni" || file.startsWith(".pinni/");
+}
+
+export function gitDiffSummary(root: string, baseCommit: string, maxFiles = 50): GitDiffSummary | null {
+  const ref = baseCommit.trim();
+  if (!ref || ref.startsWith("-")) return null;
+  let resolvedBase: string;
+  try { resolvedBase = git(root, ["rev-parse", "--verify", `${ref}^{commit}`]); }
+  catch { return null; }
+  const headCommit = gitHead(root);
+  let rawDiff: string;
+  let rawUntracked: string;
+  try {
+    rawDiff = git(root, ["diff", "--numstat", "-z", resolvedBase]);
+    rawUntracked = git(root, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  } catch { return null; }
+  const changed: GitDiffFile[] = [];
+  const tokens = rawDiff.split("\0");
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
+    if (!token) continue;
+    const match = /^(\d+|-)\t(\d+|-)\t(.*)$/.exec(token);
+    if (!match) continue;
+    const [, addRaw, delRaw, rest] = match;
+    const added = addRaw === "-" ? null : Number(addRaw);
+    const deleted = delRaw === "-" ? null : Number(delRaw);
+    if (rest === "") {
+      const from = tokens[++i] ?? "";
+      const to = tokens[++i] ?? "";
+      if (isPinniPath(from) && isPinniPath(to)) continue;
+      changed.push({ path: `${from} -> ${to}`, added, deleted });
+    } else if (!isPinniPath(rest)) {
+      changed.push({ path: rest, added, deleted });
+    }
+  }
+  const untracked = rawUntracked.split("\0").filter((item) => item && !isPinniPath(item));
+  const truncated = changed.length + untracked.length > maxFiles;
+  const changedFiles = changed.slice(0, maxFiles);
+  const remaining = Math.max(0, maxFiles - changedFiles.length);
+  const untrackedFiles = untracked.slice(0, remaining);
+  return { baseCommit: resolvedBase, headCommit, changedFiles, untrackedFiles, truncated };
 }

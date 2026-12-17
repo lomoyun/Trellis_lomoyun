@@ -6,7 +6,6 @@ export * from "./trace.js";
 export * from "./sessions.js";
 export * from "./context.js";
 export * from "./native.js";
-export * from "./migration.js";
+export * from "./knowledge.js";
 export * from "./config.js";
-export * from "./namespace.js";
 export * from "./users.js";

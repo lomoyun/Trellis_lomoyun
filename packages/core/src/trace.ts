@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { canonicalJson, entries, hash, json, readText, safeName, withLock } from "./files.js";
+import { canonicalJson, entries, hash, readText, withLock } from "./files.js";
 import { checkpointInput, LiteError, object, requiredText, type CheckpointInput, type JsonObject, type Session, type TraceEvent } from "./model.js";
 import { assertRevision, readTask, revision, taskDirectory, taskFiles } from "./tasks.js";
+import { readSession, resolveTaskSession } from "./sessions.js";
 import { changesFor, transact } from "./transactions.js";
 
 function decodeEvent(value: unknown): TraceEvent {
@@ -31,12 +32,13 @@ export function readTrace(root: string, id: string): TraceEvent[] {
   return result;
 }
 
-export function checkpoint(root: string, id: string, options: { session: Session; input: CheckpointInput; collected?: JsonObject }): TraceEvent {
+export function checkpoint(root: string, id: string, options: { session: Session; input: CheckpointInput; autoResolved?: boolean; collected?: JsonObject }): TraceEvent {
   return withLock(root, "project", () => {
     const input = checkpointInput(options.input);
-    const session = options.session;
-    safeName(session.id);
-    if (session.task !== id) throw new LiteError("SESSION_MISMATCH", "Bind this session to the task first");
+    const session = options.autoResolved
+      ? resolveTaskSession(root, { taskId: id }).session
+      : readSession(root, options.session.id);
+    if (session.id !== options.session.id || session.task !== id) throw new LiteError("SESSION_MISMATCH", "Bind this session to the task first");
     const events = readTrace(root, id);
     const requestHash = hash(canonicalJson({ input, actor: session.actor }));
     const previous = events.find((event) => event.key === input.key);
@@ -59,9 +61,72 @@ export function checkpoint(root: string, id: string, options: { session: Session
 }
 
 export function handoffPath(event: TraceEvent): string {
-  return `.tll/workspace/${hash(event.actor.human).slice(0, 16)}/${event.session}/${event.id}.md`;
+  return `.pinni/workspace/${hash(event.actor.human).slice(0, 16)}/${event.session}/${event.id}.md`;
+}
+
+interface SessionTrace { latestStatus?: TraceEvent; latestEvidence?: TraceEvent; latestHandoff?: TraceEvent }
+
+export function summarizeSessionTrace(events: TraceEvent[]): Map<string, SessionTrace> {
+  const sessions = new Map<string, SessionTrace>();
+  for (const event of events) {
+    const latest = sessions.get(event.session) ?? {};
+    if (event.type === "handoff") latest.latestHandoff = event;
+    else {
+      latest.latestStatus = event;
+      // 交接记录有独立位置，不能覆盖此前用于验收的证据。
+      if (event.evidence && Object.keys(event.evidence).length) latest.latestEvidence = event;
+    }
+    sessions.set(event.session, latest);
+  }
+  return sessions;
+}
+
+function textItems(...values: unknown[]): string[] | undefined {
+  const lists = values.filter((value) => typeof value === "string" || Array.isArray(value));
+  if (!lists.length) return undefined;
+  return [...new Set(lists.flat().filter((item): item is string => typeof item === "string" && !!item.trim()))];
+}
+
+/** @internal 两套 CLI 的字段和旧 Trace 在读取时归一，不改写原始证据。 */
+export function reportedEvidence(evidence: JsonObject): JsonObject {
+  const raw = evidence.checks ?? evidence.verification ?? evidence.commands
+    ?? (typeof evidence.command === "string" ? [evidence] : undefined);
+  const checks = raw === undefined
+    ? Object.entries(evidence).flatMap(([command, value]) =>
+      value && typeof value === "object" && "exitCode" in value ? [{ command, exitCode: value.exitCode }] : [])
+    : Array.isArray(raw) ? raw : [raw];
+  const reportedChecks = checks.map((check) => {
+    if (typeof check === "string") return check;
+    if (!check || typeof check !== "object") return undefined;
+    const fields = Object.entries(check).filter(([key, value]) =>
+      ["command", "name", "result", "status", "exitCode", "passed", "failed", "skipped"].includes(key)
+      && ["string", "number", "boolean"].includes(typeof value));
+    return fields.length ? Object.fromEntries(fields) : undefined;
+  }).filter(Boolean);
+  const unrun = evidence.unrunChecks;
+  const commands = unrun && typeof unrun === "object" && "commands" in unrun ? unrun.commands : unrun;
+  return {
+    files: textItems(evidence.files, evidence.changed),
+    blockers: textItems(evidence.blockers, evidence.blocker),
+    unverified: textItems(evidence.unverified, commands, evidence.unfinished, evidence.limitations, evidence.limits),
+    next: textItems(evidence.next),
+    reportedOnly: true, reportedChecks,
+  };
 }
 
 export function handoffText(event: TraceEvent): string {
-  return `# Handoff: ${event.task}\n\n${event.summary}\n\nActor: ${event.actor.human}\nPlatform: ${event.actor.platform}\nTask revision: ${event.revision}\nTrace: ${taskDirectory(event.task)}/trace/${event.session}.jsonl#${event.seq}\n\n## Evidence (reported, not independently verified)\n\n\`\`\`json\n${json(event.evidence ?? {})}\`\`\`\n`;
+  const evidence = reportedEvidence(event.evidence ?? {});
+  const blocks = [
+    ["当前进展", event.summary],
+    ["硬约束与阻塞", evidence.blockers],
+    ["已改文件", evidence.files],
+    ["报告的验证结果", evidence.reportedChecks],
+    ["未验证项", evidence.unverified],
+    ["下一步", evidence.next],
+  ];
+  const content = blocks.map(([title, value]) => {
+    const body = Array.isArray(value) ? value : [value ?? "未记录"];
+    return `## ${title}\n\n${body.map((item) => typeof item === "string" ? item : JSON.stringify(item)).join("\n") || "未记录"}`;
+  });
+  return `# 交接：${event.task}\n\n仅记录客观事实与约束，请结合当前代码独立判断。\n\n${content.join("\n\n")}\n\n版本：${event.revision}\n记录：${taskDirectory(event.task)}/trace/${event.session}.jsonl#${event.seq}\n`;
 }

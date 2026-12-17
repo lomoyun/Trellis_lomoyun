@@ -87,12 +87,13 @@ export function entries(root: string, key: string): fs.Dirent[] {
   return fs.existsSync(target) ? fs.readdirSync(target, { withFileTypes: true }) : [];
 }
 
+export function localIgnore(text: string): string {
+  if (normalize(text).split("\n").includes("/.local/")) return text;
+  return `${text}${text && !text.endsWith("\n") ? "\n" : ""}/.local/\n`;
+}
+
 export function withLock<T>(root: string, name: string, action: () => T): T {
-  assertNamespace(root);
-  const ignoreKey = ".tll/.gitignore";
-  const ignored = readText(root, ignoreKey) ?? "";
-  if (!ignored.split(/\r?\n/).includes("/.local/")) writeAtomic(root, ignoreKey, `${ignored.trimEnd()}\n/.local/\n`.trimStart());
-  const key = `.tll/.local/locks/${safeName(name)}.lock`;
+  const key = `.pinni/.local/locks/${safeName(name)}.lock`;
   const target = filePath(root, key);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   let descriptor: number;
@@ -104,13 +105,13 @@ export function withLock<T>(root: string, name: string, action: () => T): T {
   }
   try {
     fs.writeFileSync(descriptor, json({ pid: process.pid, at: new Date().toISOString() }));
+    const ignoreKey = ".pinni/.gitignore";
+    const ignored = readText(root, ignoreKey) ?? "";
+    const desired = localIgnore(ignored);
+    if (desired !== ignored) writeAtomic(root, ignoreKey, desired);
     return action();
   } finally {
     fs.closeSync(descriptor);
     fs.unlinkSync(target);
   }
-}
-
-export function assertNamespace(root: string): void {
-  if (fs.existsSync(filePath(root, ".trellis"))) throw new LiteError("MIGRATION_REQUIRED", "Old .trellis directory exists; stop old agents and run tll migrate --rename-directory --dry-run, then --apply");
 }
