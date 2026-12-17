@@ -7,8 +7,6 @@ coverage/
 .env
 .env.*
 !.env.example
-.tll/.local/
-.trellis/.local/
 .gitnexus/
 .codegraph/
 .cache/

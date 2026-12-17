@@ -8,6 +8,7 @@
     "test": "pnpm build && pnpm -r test",
     "check": "pnpm lint && pnpm typecheck && pnpm test",
     "smoke:pack": "pnpm build && node scripts/pack-smoke.mjs",
+    "migrate": "node scripts/migrate.mjs",
     "pinni": "node packages/cli/bin/pinni.js"
   }
 }

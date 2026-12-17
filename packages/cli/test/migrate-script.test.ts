@@ -221,3 +221,27 @@ it("refuses junctions and conflicting plans without moving any data", () => {
   expect(readText(root, "outside/keep.txt")).toBe("keep");
   expect(fs.existsSync(path.join(root, ".pinni"))).toBe(false);
 });
+
+it("previews and applies a Trellis migration end-to-end via the friendly wrapper script", () => {
+  const wrapper = fileURLToPath(new URL("../../../scripts/migrate.mjs", import.meta.url));
+  writeAtomic(root, ".trellis/config.yaml", "product: trellis-lite\n");
+  writeAtomic(root, ".trellis/spec/rule.md", "# 业务规则\n保留兼容。\n");
+  writeAtomic(root, ".trellis/tasks/old/task.json", json({ title: "Legacy", status: "completed", assignee: "alice" }));
+  writeAtomic(root, ".trellis/tasks/old/prd.md", "旧需求");
+  writeAtomic(root, ".trellis/workflow.md", "legacy workflow");
+
+  const preview = spawnSync(process.execPath, [wrapper, root], { encoding: "utf8", windowsHide: true });
+  expect(preview.status, preview.stderr).toBe(0);
+  expect(preview.stdout).toContain("检测到旧目录：.trellis");
+  expect(preview.stdout).toContain("--apply");
+  expect(fs.existsSync(path.join(root, ".pinni"))).toBe(false);
+
+  const applied = spawnSync(process.execPath, [wrapper, root, "--apply", "--user", "alice"], { encoding: "utf8", windowsHide: true });
+  expect(applied.status, applied.stderr).toBe(0);
+  expect(applied.stdout).toContain("迁移完成");
+  expect(applied.stdout).toContain("已初始化：是");
+  expect(applied.stdout).toContain("登记用户：alice");
+  expect(applied.stdout).toContain(".pinni/workflow.md");
+  expect(readText(root, ".pinni/spec/rule.md")).toContain("保留兼容");
+  expect(readTask(root, "old").meta.status).toBe("done");
+});
