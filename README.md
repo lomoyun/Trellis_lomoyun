@@ -1,6 +1,6 @@
 # Pinni（小图钉）
 
-跨 Agent 或窗口接手时，一次 `pinni context <id>` 就能读到目标、计划、已绑定的业务规则和最近进展。独立验收加 `--view verify`，保留约束和核验线索，隐藏前任的方案和判断。问答、分析、审阅和简单修改直接做。
+跨 Agent 或窗口接手时，一次 `pinni context <id>` 就能读到目标、计划、PRD 里写到的业务规则和最近进展。独立验收加 `--view verify`，保留约束和核验线索，附带现场 Git 实际改动，隐藏前任的方案和判断。问答、分析、审阅和简单修改直接做。
 
 这是从 [Trellis](https://github.com/mindfold-ai/trellis) 独立维护的轻量版本，基于 `tll-lite@560e2840`。上游来源与授权见 [UPSTREAM.md](UPSTREAM.md)、[LICENSE](LICENSE) 和 [COPYRIGHT](COPYRIGHT)。
 
@@ -83,9 +83,11 @@ pinni handoff login --expect $start.task.revision --summary "登录测试已记�
 
 有值得接手人知道的尝试时，可在 `checkpoint`、`handoff` 或 `task finish` 上加 `--tried`。例如 `--tried "同一批 100 个样本，并发从 4 提至 8，耗时由 12s 增至 19s"`。写条件、实测结果和适用范围，不记录思考过程，也不把单次失败当成项目禁令。`--next` 只是前任建议，不是硬约束。
 
-`--check`、`--changed`、`--unverified`、`--blocker`、`--tried`、`--next`、`--files`、`--spec` 每次只接收一个值，多项重复写参数名。任务 ID 可以放最后。也可用 `--input <file>` 传完整 JSON，不混用记录字段。`--changed` 只描述改动，不能代替授权文件列表 `--files`。`done` 和 `handoff` 必须使用对应专用命令。
+`--check`、`--changed`、`--unverified`、`--blocker`、`--tried`、`--next`、`--files` 和 `context --spec` 每次只接收一个值，多项重复写参数名。任务 ID 可以放最后。也可用 `--input <file>` 传完整 JSON，不混用记录字段。`--changed` 只描述改动，不能代替授权文件列表 `--files`。`done` 和 `handoff` 必须使用对应专用命令。
 
 输入文件路径相对命令当前目录；`--root` 指定项目，不改变输入文件解析目录。
+
+不再需要的任务用 `pinni task cancel <id> --expect <revision> --reason "原因"` 取消；已完成或已取消的任务可用 `pinni task archive <id>` 原样移入 `.pinni/tasks/archive/`，Trace 不改写。原窗口之后仍可直接开新任务。
 
 ## 任务和追溯
 
@@ -152,7 +154,7 @@ checkpoint 只记录结果，不执行检查或独立核验 evidence；finish �
 | 视图 | 可见内容 |
 | --- | --- |
 | `execute`（默认） | 任务与 Plan、各会话最近状态、证据摘要、交接、阻塞、最近一条已试记录和前任建议；事件身份只显示人员。 |
-| `verify` | 任务元数据、验收正文、版本、基线提交、改动文件、阻塞、未验证项和证据引用。排除 Plan、交接、已试方案、前任叙述、事件身份、下一步和自报检查。 |
+| `verify` | 任务元数据、验收正文、PRD 写到的规范、版本、基线提交、改动文件、阻塞、未验证项和证据引用，以及 CLI 现场从基线读取的真实 Git 改动（可用 `--base <commit>` 指定基线，`--no-git-diff` 关闭）。排除 Plan、交接、已试方案、前任叙述、事件身份、下一步和自报检查。 |
 | `full` | 任务全文、逐条事件、平台和 Agent 身份、申报检查与原始证据。完整快照或超预算内容按 `文件.jsonl#序号` 查阅。 |
 
 - 用 `pinni task start login --expect <revision> --view verify --platform codex --native-session <id>` 新建并绑定验收窗口。已完成的任务用只读 `context` 即可，不要重新启动。
@@ -162,25 +164,23 @@ checkpoint 只记录结果，不执行检查或独立核验 evidence；finish �
 
 ### 让接手人直接看到必要的业务规则
 
-项目背景、验证命令和全局硬约束放在 `.pinni/project.md`。代码看不出的业务规则、兼容要求或关键决策按需写在 `.pinni/spec/`。初始化不创建这个目录，也不要求维护索引。开发要求沿用项目的 `AGENTS.md` 等规则。
+项目背景、验证命令和全局硬约束放在 `.pinni/project.md`。代码看不出的业务规则、兼容要求或关键决策按需写在 `.pinni/spec/`。初始化不创建这个目录，也不要求维护索引或额外参数。开发要求沿用项目的 `AGENTS.md` 等规则。
 
-例如，项目已经有历史计算结果的兼容要求，且这次重构必须遵守它：
+**在 PRD 里写出规范路径，就是告诉接手人“必须看”。** 例如，这次重构必须遵守历史计算结果的兼容要求：
 
 ```powershell
 $calc = pinni task new "重构计算模块" --id calc --start `
-  --brief "重构计算逻辑，验收：历史样本结果保持兼容" `
-  --spec .pinni/spec/calculation-compatibility.md | ConvertFrom-Json
+  --brief "重构计算逻辑。验收：历史样本结果保持兼容。规则见 .pinni/spec/calculation-compatibility.md" | ConvertFrom-Json
 
 # 接手和独立验收各用一条命令
 pinni context calc --text
 pinni context calc --view verify --text
 ```
 
-三个视图和已映射的只读 Hook 都会加载绑定。只保存路径，每次从当前工作区读正文和版本。文件缺失或路径不再安全时看 `warnings`，其他内容仍可读。跨设备时要一起同步所引用的文档。
-
-- `task new` 和 `task update` 的 `--spec` 可重复，路径相对项目根目录，必须是 `.pinni/spec/` 下已有的普通 `.md` 文件，不能经过链接。按传入顺序去重。
-- 用 `pinni task update calc --expect $calc.task.revision --spec .pinni/spec/new-rule.md` 整体替换，改用 `--clear-specs` 清空；两者不传则保留。也可以在 `task update --input` 的 JSON 补丁里传 `specs` 数组，空数组表示清空。不能同时从两个来源指定。
-- 只想本次多看一份资料时用 `pinni context calc --spec .pinni/spec/units.md`。尚不确定哪些资料有用时，按需检索，结果不会自动变成任务约束。
+- 三个视图和已映射的只读 Hook 都会带入 PRD 写到的规范（代码块里的路径不算）。只按路径读取当前工作区的正文和版本；文件缺失或路径不安全时看 `warnings`，其他内容仍可读。跨设备时要一起同步所引用的文档。
+- 写错路径不必等到接手才发现：`task new` 和 `task update` 会在回执里提示不存在或不安全的路径，但不拦截保存。
+- 其他有效规范不加载正文，只显示一行“另有 N 篇项目知识未加载”，需要时用 `pinni recall` 查找；已废弃的文档不计入。所以知识库变大，上下文也不会膨胀。
+- 只想本次多看一份资料时用 `pinni context calc --spec .pinni/spec/units.md`，不修改任务。
 
 ### 查找规范并读取原文
 
@@ -250,6 +250,19 @@ task 还可提交 start --files 预先归属、且 checkpoint --files 再次显�
 Git hooks 正常运行；失败保留记录及本次暂存内容，可用同一 checkpoint key 重试。
 产品没有自动 push 功能。
 
+## 项目专属习惯（零调用生效）
+
+每次开发都希望 Agent 自动遵守的团队习惯（如 Git 提交规范、提交前清理、编码红线），不需要额外命令或后台进程。直接写在 `AGENTS.md` 中 `<!-- PINNI:START --> ... <!-- PINNI:END -->` 受管块**外部**即可：所有工具在不调用 Pinni 的小改动里也会读取，`pinni update` 不会覆盖。
+
+```markdown
+## 本项目开发与提交习惯
+- Commit 标题用中文简短描述，格式：`feat(模块): 说明` / `fix(模块): 说明`。
+- 提交前先运行项目的格式化与检查命令，清理未用导入。
+- 只在本次已改文件内顺手清理；跨模块重构先列建议，确认后再改。
+```
+
+需要强约束时，把格式检查和提交信息校验挂进仓库的 Git hooks（如 `pre-commit` / `commit-msg`），交给机械校验。
+
 ## 旧项目迁移
 
 先停止目标项目中的旧写入者并保留备份。在构建好的 Pinni 源码仓库执行：
@@ -281,12 +294,12 @@ pnpm smoke:pack
 配套 core tar 包或自己的私有 registry；pnpm smoke:pack 验证了这条安装路径。
 context 默认只列 draft/doing/blocked 候选；task list 和显式 ID 仍可读取已结束任务。
 context 默认预算 16 KiB（紧凑 JSON 的 UTF-8 字节，不是 token 数）；超限时优先装入
-需求和验收正文、其他可见任务文件、项目说明、任务绑定及临时附加的规范、已有的可选 `.pinni/spec/index.md`（超过 1200 字节提示）、事件摘要。大文档放不下时保留路径、版本和 `omitted` 提示，
+需求和验收正文、其他可见任务文件、项目说明、PRD 写到的及临时附加的规范、已有的可选 `.pinni/spec/index.md`（超过 1200 字节提示）、事件摘要，最后是一行未加载规范数量。大文档放不下时保留路径、版本和 `omitted` 提示，
 继续尝试装入其他小项，不截断验收条件。如果连引用都放不下，会返回 `CONTEXT_BUDGET`，可用 `--budget` 显式指定更大的字节数。
 PRD + Plan 超过 8 KiB 时提醒检查交付边界和外置细节，不拒绝保存或自动拆任务。
 选定任务的完整目标、范围、验收与 Plan 仍需在实施前读完；不能把省略视为不存在。
 跨设备传递靠显式 Git commit/push/pull；本机授权和会话不传递。
 
-Fusion 已进入 **Feature Freeze**，后续以缺陷修复、兼容性和实际使用反馈为主。
-在本仓库运行 `pnpm pinni context pinni-fusion-freeze --view full --text` 查看封版验证记录。
+Pinni Next 以 Fusion 封版为底子：PRD 写出路径即带入规范、其余知识只给数量、验收附现场 Git 改动、支持取消和归档。
+在本仓库运行 `pnpm pinni context pinni-next --view full --text` 查看本轮验证记录，Fusion 封版记录见 `pinni-fusion-freeze`。
 模拟 Hook 测试与真实宿主验收分开报告。旧版记录见 [docs/verification.md](docs/verification.md)。

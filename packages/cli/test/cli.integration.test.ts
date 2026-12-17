@@ -40,39 +40,35 @@ it("installs six shared files and updates idempotently", () => {
   expect(run(["update"]).data.changed).toEqual([]);
 });
 
-it("validates, replaces and clears bindings from flags and JSON patches with revision checks", () => {
-  const a = ".pinni/spec/compat.md";
-  const b = ".pinni/spec/timing.md";
-  writeAtomic(root, a, "COMPAT_BODY");
-  writeAtomic(root, b, "TIMING_BODY");
-  const draft = run(["task", "new", "Rules", "--standard", "--id", "rules", "--spec", a, "--spec", b, "--spec", a]);
-  expect(draft.data).toMatchObject({ meta: { specs: [a, b] }, format: "standard" });
-  const patch = path.join(root, "patch.json");
-  const update = ["task", "update", "rules", "--expect", String(draft.data.revision)];
-  writeAtomic(root, "patch.json", JSON.stringify({ specs: [b] }));
-  for (const args of [["--spec", b, "--clear-specs"], ["--input", patch, "--clear-specs"], ["--spec", b, "--input", patch]]) {
-    expect(run([...update, ...args]).data).toHaveProperty("error.code", "CONFLICT");
+it("warns about missing PRD-referenced specs on task writes without blocking, and no longer accepts binding flags", () => {
+  writeAtomic(root, ".pinni/spec/compat.md", "COMPAT_BODY");
+  const prdFile = path.join(root, "prd.md");
+  writeAtomic(root, "prd.md", "## 参考资料\n- .pinni/spec/compat.md\n- .pinni/spec/lost.md\n");
+  const draft = run(["task", "new", "Rules", "--standard", "--id", "rules", "--prd", prdFile]);
+  expect(draft.status).toBe(0);
+  expect(draft.data.warnings).toEqual(["PRD 点名的规范不存在：.pinni/spec/lost.md"]);
+  expect(draft.data.meta).not.toHaveProperty("specs");
+  const quiet = run(["task", "new", "Quiet", "--id", "quiet", "--start", "--brief", "验收：遵守 .pinni/spec/compat.md"]);
+  expect(quiet.status).toBe(0);
+  expect(quiet.data).not.toHaveProperty("warnings");
+  const loud = run(["task", "new", "Loud", "--id", "loud", "--start", "--brief", "验收：遵守 .pinni/spec/gone.md", "--text"]);
+  expect(loud.status).toBe(0);
+  expect(loud.output).toContain("提示：PRD 点名的规范不存在：.pinni/spec/gone.md");
+  writeAtomic(root, "prd.md", "## 参考资料\n- .pinni/spec/compat.md\n");
+  const fixed = run(["task", "update", "rules", "--expect", String(draft.data.revision), "--prd", prdFile]);
+  expect(fixed.status).toBe(0);
+  expect(fixed.data).not.toHaveProperty("warnings");
+  expect(run(["context", "rules"]).output).toContain("COMPAT_BODY");
+  for (const args of [["task", "new", "X", "--spec", ".pinni/spec/compat.md"], ["task", "update", "rules", "--expect", "x", "--clear-specs"]]) {
+    expect(run(args).data).toHaveProperty("error.code", "COMMAND_FAILED");
   }
-  writeAtomic(root, "patch.json", JSON.stringify({ specs: ["docs/other.md"] }));
-  expect(run([...update, "--input", patch]).data).toHaveProperty("error.code", "UNSAFE_PATH");
-  expect(run([...update, "--spec", ".pinni/spec/lost.md"]).data).toHaveProperty("error.code", "NOT_FOUND");
-  writeAtomic(root, "patch.json", JSON.stringify({ owner: "Bob", specs: [b.replaceAll("/", "\\"), b] }));
-  const replaced = run([...update, "--input", patch]).data;
-  expect(replaced.meta).toMatchObject({ specs: [b], owner: "Bob" });
-  expect(run([...update, "--clear-specs"]).data).toHaveProperty("error.code", "REVISION_CONFLICT");
-  const next = run(["task", "update", "rules", "--expect", String(replaced.revision), "--spec", a, "--spec", a]).data;
-  expect(next.meta).toMatchObject({ specs: [a], owner: "Bob" });
-  const cleared = run(["task", "update", "rules", "--expect", String(next.revision), "--clear-specs"]);
-  expect(cleared.status).toBe(0);
-  expect(cleared.data.meta).not.toHaveProperty("specs");
-  expect(run(["context", "rules"]).output).not.toMatch(/COMPAT_BODY|TIMING_BODY/);
 }, 30_000);
 
-it("passes bound knowledge to a fresh reader without leaking attempts, advice or checks into review", () => {
+it("passes PRD-referenced knowledge to a fresh reader without leaking attempts, advice or checks into review", () => {
   const spec = ".pinni/spec/rules.md";
   writeAtomic(root, spec, "COMPATIBILITY_RULE");
-  const created = run(["task", "new", "Relay", "--start", "--id", "relay", "--brief", "验收：保留零值", "--spec", spec]);
-  expect(created.data).toHaveProperty("task.meta.specs", [spec]);
+  const created = run(["task", "new", "Relay", "--start", "--id", "relay", "--brief", `验收：保留零值\n规则：${spec}`]);
+  expect(created.data).not.toHaveProperty("warnings");
   const args = ["relay", "--expect", String((created.data.task as { revision: string }).revision)];
   const proof = run(["checkpoint", ...args, "--summary", "PRIVATE_REPORT", "--tried", "PRIVATE_FIRST", "--tried", "PRIVATE_SECOND",
     "--check", "PRIVATE_OK", "--changed", "src/a.ts"]);
@@ -426,3 +422,47 @@ it("accepts repeated single-value options before a trailing task id and keeps ch
   const context = run(["context", "--spec", ".pinni/spec/1.md", "--spec", ".pinni/spec/2.md", "one", "--text"]);
   for (const marker of ["SPEC_1", "SPEC_2", "阻塞：b1、b2", "前任建议下一步（非硬约束）：n1、n2"]) expect(context.output).toContain(marker);
 }, 30_000);
+
+it("shows live Git changes in blind review and supports cancel, archive and rebinding after archive", () => {
+  run(["init"]);
+  writeAtomic(root, "src/app.ts", "export const v = 1;\n");
+  git(root, ["add", "."]);
+  git(root, ["commit", "-q", "-m", "init"]);
+
+  const started = run(["task", "new", "两步闭环", "--id", "fast", "--start", "--brief", "## 验收标准\n- 修改 src/app.ts\n"]);
+  expect(started.status).toBe(0);
+  const session = (started.data.session as { id: string }).id;
+  const rev = String((started.data.task as { revision: string }).revision);
+  writeAtomic(root, "src/app.ts", "export const v = 2;\nexport const extra = true;\n");
+  writeAtomic(root, "src/unreported.ts", "export const hidden = 1;\n");
+  expect(run(["task", "finish", "fast", "--expect", rev, "--summary", "done", "--changed", "src/app.ts"]).status).toBe(0);
+
+  // 前任只报了 src/app.ts；现场 Git 摘要必须暴露漏报的未跟踪文件，并排除 .pinni/。
+  const verify = run(["context", "fast", "--view", "verify"]);
+  expect(verify.data).toHaveProperty("gitDiff.changedFiles", [{ path: "src/app.ts", added: 2, deleted: 1 }]);
+  expect(verify.data).toHaveProperty("gitDiff.untrackedFiles", ["src/unreported.ts"]);
+  const verifyText = run(["context", "fast", "--view", "verify", "--text"]).output;
+  expect(verifyText).toContain("CLI 现场 Git 实测");
+  expect(verifyText).toContain("[未跟踪]  src/unreported.ts");
+  expect(run(["context", "fast", "--view", "verify", "--no-git-diff"]).data).not.toHaveProperty("gitDiff");
+  expect(run(["context", "fast"]).data).not.toHaveProperty("gitDiff");
+  expect(run(["context", "fast", "--view", "verify", "--base", "no-such-ref"]).data.warnings).toEqual(expect.arrayContaining([expect.stringContaining("no-such-ref")]));
+
+  const draft = run(["task", "new", "可取消任务", "--id", "drop"]).data;
+  expect(run(["task", "cancel", "drop", "--expect", "stale"]).data).toHaveProperty("error.code", "REVISION_CONFLICT");
+  const cancelled = run(["task", "cancel", "drop", "--expect", String(draft.revision), "--reason", "不再需要"]);
+  expect(cancelled.data).toMatchObject({ meta: { status: "cancelled", cancelReason: "不再需要" } });
+  expect(run(["task", "cancel", "drop", "--expect", String(cancelled.data.revision)]).data).toHaveProperty("error.code", "INVALID_STATUS");
+  expect(run(["task", "archive", "fast"]).data).toMatchObject({ archived: true, id: "fast", to: ".pinni/tasks/archive/fast" });
+  expect(run(["task", "archive", "drop", "--text"]).output).toContain("已归档 drop");
+  expect(run(["task", "list"]).data.tasks).toEqual([]);
+  expect(run(["task", "list", "--archive"]).data.tasks).toHaveLength(2);
+
+  // 原会话仍绑定已归档的 fast：应确认它已结束后允许换绑，而不是报 INVALID_TASK。
+  const next = run(["--session", session, "task", "new", "下一项", "--id", "next", "--start", "--brief", "验收：换绑成功"]);
+  expect(next.data).toMatchObject({ session: { id: session, task: "next" }, sessionSource: "explicit" });
+  const open = run(["task", "new", "未完成", "--id", "open"]).data;
+  expect(run(["task", "archive", "open"]).data).toHaveProperty("error.code", "INVALID_STATUS");
+  expect(readText(root, `.pinni/tasks/open/task.md`)).not.toBeNull();
+  expect(open.revision).toBeTypeOf("string");
+}, 45_000);

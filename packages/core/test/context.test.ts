@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { bindSession, checkpoint, context, createSession, createTask, handoffPath, hash, readTask, readText, readTrace, recallKnowledge, resolveContextView, startTaskSession, updateTask, verificationPrd, writeAtomic } from "../src/index.js";
+import { bindSession, checkpoint, context, createSession, createTask, handoffPath, hash, missingPrdSpecs, readTask, readText, readTrace, recallKnowledge, resolveContextView, startTaskSession, updateTask, verificationPrd, writeAtomic } from "../src/index.js";
 
 let root: string;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "pinni-context-")); });
@@ -330,33 +330,37 @@ it("keeps explicit specs ahead of the optional UTF-8 index and deduplicates it",
   expect(context(root, { specs: [index] }).sections).toHaveLength(1);
 });
 
-it("loads current bound specs before temporary paths in every view, including an explicit index only once", () => {
+it("loads PRD-referenced specs before temporary paths in every view, including an explicit index only once", () => {
   const project = ".pinni/project.md";
-  const bound = ".pinni/spec/compat.md";
+  const linked = ".pinni/spec/compat.md";
   const index = ".pinni/spec/index.md";
   const extra = ".pinni/spec/extra.md";
-  for (const key of [project, bound, index, extra]) writeAtomic(root, key, "old");
-  const task = createTask(root, { id: "relay", title: "Relay", actor: "Alice", format: "standard", specs: [index, bound], plan: "PRIVATE_PLAN" });
+  for (const key of [project, linked, index, extra]) writeAtomic(root, key, "old");
+  const prd = `## 参考资料\n- ${index}\n- ${linked}\n`;
+  const task = createTask(root, { id: "relay", title: "Relay", actor: "Alice", format: "standard", prd, plan: "PRIVATE_PLAN" });
   const current = "规则\r\nKeep 0";
-  writeAtomic(root, bound, current);
+  writeAtomic(root, linked, current);
   for (const view of ["execute", "verify", "full"] as const) {
-    const result = context(root, { id: "relay", view, specs: [extra, index, bound.replaceAll("/", "\\")] });
+    const result = context(root, { id: "relay", view, specs: [extra, index, linked.replaceAll("/", "\\")] });
     expect(result.task?.revision).toBe(task.revision);
     const files = view === "verify" ? ["prd.md", "task.json"] : ["prd.md", "task.json", "plan.md"];
     expect(result.sections.map((item) => item.path)).toEqual([
-      ...files.map((name) => `${task.directory}/${name}`), project, index, bound, extra,
+      ...files.map((name) => `${task.directory}/${name}`), project, index, linked, extra,
     ]);
-    expect(result.sections.find((item) => item.path === bound)).toEqual({ path: bound, revision: hash(current), content: current });
+    expect(result.sections.find((item) => item.path === linked)).toEqual({ path: linked, revision: hash(current), content: current });
   }
-  expect(JSON.stringify(context(root, { id: "relay" }))).not.toContain(extra);
+  const plain = context(root, { id: "relay" });
+  expect(JSON.stringify(plain)).not.toContain(extra);
+  expect(plain.sections.at(-1)).toMatchObject({ path: ".pinni/spec", content: expect.stringContaining("另有 1 篇") });
 });
 
-it("warns on missing and redirected dependencies without following links or losing safe specs", () => {
+it("warns on missing and redirected PRD references without following links or losing safe specs", () => {
   const missing = ".pinni/spec/gone.md";
   const redirected = ".pinni/spec/nested/policy.md";
   const safe = ".pinni/spec/keep.md";
   for (const key of [missing, redirected, safe]) writeAtomic(root, key, "trusted");
-  const task = createTask(root, { id: "links", title: "Links", actor: "Alice", specs: [missing, redirected, safe] });
+  const prd = `依赖：${missing}、${redirected}、${safe}\n`;
+  const task = createTask(root, { id: "links", title: "Links", actor: "Alice", prd });
   fs.unlinkSync(path.join(root, missing));
   fs.renameSync(path.join(root, ".pinni/spec/nested"), path.join(root, "old"));
   writeAtomic(root, "outside/policy.md", "UNSAFE_BODY");
@@ -367,34 +371,52 @@ it("warns on missing and redirected dependencies without following links or losi
   expect(result.warnings.join()).toContain(redirected);
   expect(JSON.stringify(result)).not.toContain("UNSAFE_BODY");
   expect(result.sections.map((item) => item.path)).toEqual([`${task.directory}/task.md`, safe]);
-  expect(() => updateTask(root, "links", { expectedRevision: task.revision, specs: [redirected] })).toThrow(expect.objectContaining({ code: "UNSAFE_PATH" }));
-  expect(updateTask(root, "links", { expectedRevision: task.revision, plan: "new" }).meta.specs).toEqual(task.meta.specs);
+  const warnings = missingPrdSpecs(root, prd).join("\n");
+  expect(warnings).toContain(`不存在：${missing}`);
+  expect(warnings).toContain(`路径无效：${redirected}`);
 });
 
-it("reserves whole acceptance text and bound specs ahead of temporary specs and the implicit index", () => {
-  const bound = ".pinni/spec/priority.md";
+it("reserves whole acceptance text and PRD-referenced specs ahead of temporary specs and the implicit index", () => {
+  const linked = ".pinni/spec/priority.md";
   const extra = ".pinni/spec/extra.md";
   const index = ".pinni/spec/index.md";
   const body = "规".repeat(300);
-  for (const key of [bound, extra, index]) writeAtomic(root, key, body);
-  const prd = "验收".repeat(150);
-  createTask(root, { id: "order", title: "Order", actor: "Alice", format: "standard", prd, specs: [bound] });
-  const result = context(root, { id: "order", budget: 3500, specs: [extra] });
-  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(3500);
+  for (const key of [linked, extra, index]) writeAtomic(root, key, body);
+  const prd = `${"验收".repeat(150)}\n参考：${linked}\n`;
+  createTask(root, { id: "order", title: "Order", actor: "Alice", format: "standard", prd });
+  const result = context(root, { id: "order", budget: 3600, specs: [extra] });
+  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(3600);
   expect(result.sections[0].content).toBe(prd);
   expect(result.sections.slice(-3)).toEqual([
-    { path: bound, content: body, revision: hash(body) },
+    { path: linked, content: body, revision: hash(body) },
     ...[extra, index].map((path) => ({ path, revision: hash(body), omitted: expect.any(String) })),
   ]);
   expect(() => context(root, { id: "order", budget: 1024, specs: [extra] })).toThrow(expect.objectContaining({ code: "CONTEXT_BUDGET" }));
 });
 
-it("keeps ordinary context byte-identical as unrelated specs accumulate but recall still finds them", () => {
+it("keeps ordinary context byte-identical except one count line as unrelated specs accumulate", () => {
   createTask(root, { id: "ordinary", title: "Ordinary", actor: "Alice" });
-  const before = JSON.stringify(context(root, { id: "ordinary" }));
+  const before = context(root, { id: "ordinary" });
+  expect(before.sections.some((item) => item.path === ".pinni/spec")).toBe(false);
   for (let i = 0; i < 50; i++) writeAtomic(root, `.pinni/spec/doc-${i}.md`, `# Rule\nUnrelatedRule${i}`);
-  expect(JSON.stringify(context(root, { id: "ordinary" }))).toBe(before);
+  const after = context(root, { id: "ordinary" });
+  expect(after.sections.at(-1)).toMatchObject({ path: ".pinni/spec", content: "另有 50 篇项目知识未加载，需要时用 pinni recall <关键词> 查找。\n" });
+  expect(JSON.stringify({ ...after, sections: after.sections.slice(0, -1) })).toBe(JSON.stringify(before));
+  expect(JSON.stringify(after)).not.toContain("UnrelatedRule");
   expect(recallKnowledge(root, "UnrelatedRule49").results[0].path).toBe(".pinni/spec/doc-49.md");
+  expect(context(root).sections.some((item) => item.path === ".pinni/spec")).toBe(false);
+});
+
+it("stays small with hundreds of specs, skips superseded ones and keeps the latest handoff", () => {
+  for (let i = 0; i < 3; i++) writeAtomic(root, `.pinni/spec/a-old-${i}.md`, `status: superseded\n# Old ${i}\n`);
+  for (let i = 0; i < 297; i++) writeAtomic(root, `.pinni/spec/area-${String(i).padStart(3, "0")}/rule.md`, `# 业务规则 ${i}\n\n正文\n`);
+  const task = createTask(root, { id: "big", title: "Big", actor: "Alice", prd: "## 验收标准\n" + "- 条目\n".repeat(60) });
+  const session = bindSession(root, createSession(root, { human: "Alice", platform: "test" }).id, "big");
+  checkpoint(root, "big", { session, input: { schemaVersion: 1, key: "h", type: "handoff", summary: "HANDOFF_FACT", expectedRevision: task.revision, evidence: { tried: ["cache 8s->7.5s"] } } });
+  const result = context(root, { id: "big" });
+  expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(3 * 1024);
+  expect(result.sections.find((item) => item.path.includes(".jsonl#"))?.content).toContain("HANDOFF_FACT");
+  expect(result.sections.at(-1)?.content).toContain("另有 297 篇");
 });
 
 it("keeps the last attempt per session, separate from handoffs and earlier review hints", () => {

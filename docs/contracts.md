@@ -46,23 +46,25 @@ consumes one value. Repeat the flag to supply more, e.g.
   remain Plan steps. This semantic boundary is agent guidance, not a schema validator.
   Existing documents and supplied PRD/Plan text are never rewritten to fit a scaffold.
 
-### Optional knowledge bindings
+### PRD-referenced knowledge
 
-`TaskMeta`, `NewTask` and `TaskUpdate` accept `specs?: string[]` under schema 1.
-Quick and Standard, draft and immediate start all bind through `prepareTask`.
-On `task new` and `task update`, repeat `--spec <path>` to supply an ordered list.
-Updates without a list retain existing bindings, even when a document is
-temporarily unavailable. A list replaces all bindings; an empty list or
-`task update --clear-specs` removes the field. A metadata patch (`--input`)
-can set `specs` under the same rules. Supplying multiple sources, including
-`--clear-specs` together with `--spec`, fails with `CONFLICT`.
+There is no binding field or flag. A `.pinni/spec/<path>.md` written anywhere in
+the PRD body outside code fences is a dependency of that task, in order of first
+appearance. Context loads it in every view; the task revision covers the PRD
+text, not the spec bodies. `task new` (with or without `--start`) and
+`task update` check each referenced path and add non-blocking `warnings` for
+missing files or unsafe paths (directories, links, escaping segments); the
+receipt is unchanged when there is nothing to report. A legacy `specs` metadata
+field is preserved as unknown metadata and never loaded.
 
-Within the task write lock, normalize separators to POSIX, deduplicate by
-first occurrence, and require existing regular Markdown files under
-`.pinni/spec/`. Invalid paths, directories and symlink components fail with
-`UNSAFE_PATH`; missing files fail with `NOT_FOUND`. Arrays containing non-string
-items and non-array values fail with `INVALID_DATA`. The task revision covers the paths,
-not the spec bodies. Unbound tasks require no field, scan or migration.
+### Cancel and archive
+
+`task cancel <id> --expect <rev> [--reason]` moves draft/doing/blocked to
+`cancelled` (optionally storing `cancelReason`) without a bound session;
+done/cancelled fail with `INVALID_STATUS`. `task archive <id>` moves a done or
+cancelled task directory byte-for-byte to `.pinni/tasks/archive/<id>` without
+rewriting traces, refusing symlinks and existing targets. A session still bound
+to an archived task is checked against the archived copy before rebinding.
 
 ## Trace
 
@@ -139,20 +141,23 @@ Selection: explicit ID, then local session binding, otherwise active candidates 
 Read paths never create local state. Default budget is 16 KiB of compact JSON;
 the shared YAML contextBudget or explicit --budget can change it. Under pressure,
 reserve all references, then pack complete content by priority: PRD (or the
-Quick document), other visible task files, project, bound specs followed by
-temporary `context --spec` paths, optional `spec/index.md`, then trace summaries.
-Skip oversized content without evicting later small items. Each omitted item
+Quick document), other visible task files, project, PRD-referenced specs followed by
+temporary `context --spec` paths, optional `spec/index.md`, trace summaries, then
+one count line for unloaded specs. Skip oversized content without evicting later small items. Each omitted item
 retains its path, revision and `omitted` hint. Acceptance criteria are never
 partially truncated. If references alone exceed the budget, the command
 returns `CONTEXT_BUDGET` rather than raising the limit. JSON escaping and UTF-8
 bytes count toward the budget; it is not a token count or a limit on the hook preamble.
 
 All views and mapped read-only hooks use the current workspace contents and
-LF-normalized document revisions. Skip missing or unsafe stored bindings with
+LF-normalized document revisions. Skip missing or unsafe PRD references with
 warnings. Keep the first occurrence of a normalized path, including an
 explicitly requested index. An absent implicit index is silent; an index above
-1200 bytes warns. No spec directory scan, path inference from the PRD, search result
-injection, task attachment or other task body is part of this selection.
+1200 bytes warns. When a task is selected, other active specs (excluding
+`index.md`, loaded paths and superseded documents; header-only reads, at most
+300 files) are only counted: a `.pinni/spec` section says how many remain and
+points to `pinni recall`. No spec body is selected by keyword, no catalog is
+built, and no search result, task attachment or other task body is injected.
 
 Context warns when combined PRD/Plan text exceeds 8 KiB, independent of output
 budget. This is advisory, not a size rejection or proof of multiple deliverables.
@@ -173,7 +178,10 @@ and binding, not historical events. Context and hooks use the following projecti
   event. Trace hints are limited to revision, collected.baseCommit, reportedOnly,
   files, blockers and unverified. Omit narratives, actors, tried, next,
   reportedChecks and raw evidence. A bare done or tried-only event does not
-  displace prior evidence.
+  displace prior evidence. CLI `context <id> --view verify` additionally attaches
+  a read-only `gitDiff` (up to 50 files, excluding `.pinni/`) computed live from
+  the latest trace `collected.baseCommit` or `--base`, so reviewers see changes
+  the predecessor did not report; `--no-git-diff` disables it.
 - **full**: include every event's reference, actor, original collected fields,
   rawEvidence and normalized evidence with a field index. Prefer recent evidence
   when space is tight. Read snapshots and omitted events at the referenced

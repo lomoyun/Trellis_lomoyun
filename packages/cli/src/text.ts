@@ -66,6 +66,23 @@ export function formatText(data: JsonObject): string {
       if (item.content && /\.jsonl#\d+$/.test(String(item.path))) lines.push(...traceLines(String(item.content)));
       else lines.push(String(item.content ?? item.omitted));
     }
+    if (data.gitDiff) {
+      const diff = object(data.gitDiff);
+      const base = String(diff.baseCommit).slice(0, 8);
+      const head = diff.headCommit ? String(diff.headCommit).slice(0, 8) : "无";
+      lines.push(`\nCLI 现场 Git 实测（基线 ${base} → HEAD ${head}，已排除 .pinni/）`);
+      const changed = rows(diff.changedFiles);
+      const untracked = Array.isArray(diff.untrackedFiles) ? diff.untrackedFiles.map(String) : [];
+      if (!changed.length && !untracked.length) lines.push("相对基线无业务文件改动。");
+      for (const file of changed) {
+        const stat = file.added === null ? "binary" : `+${file.added}/-${file.deleted}`;
+        lines.push(`  - ${stat}  ${file.path}`);
+      }
+      for (const file of untracked) lines.push(`  - [未跟踪]  ${file}`);
+      if (diff.truncated) lines.push("改动文件较多，列表已截断。");
+    }
+  } else if (data.archived) {
+    lines.push(`已归档 ${data.id}：${data.from} -> ${data.to}`);
   } else if (data.meta || data.task) {
     const task = data.meta ? data : object(data.task);
     lines.push(taskLine(object(task.meta)), `版本：${task.revision}`);

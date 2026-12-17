@@ -2,52 +2,43 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { listSessions, resolveTaskSession, startTaskSession, bindSession, checkpoint, context, createAndStartTask, createSession, createTask, expandTask, hash, nativeSession, readSession, readTask, readText, readTrace, readTransaction, recover, sessionPath, updateTask, writeAtomic, type CheckpointInput } from "../src/index.js";
+import { listSessions, resolveTaskSession, startTaskSession, bindSession, checkpoint, context, createAndStartTask, createSession, createTask, expandTask, hash, missingPrdSpecs, nativeSession, prdSpecs, readSession, readTask, readText, readTrace, readTransaction, recover, sessionPath, updateTask, writeAtomic, type CheckpointInput } from "../src/index.js";
 
 let root: string;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "pinni-core-")); });
 afterEach(() => { vi.restoreAllMocks(); fs.rmSync(root, { recursive: true, force: true }); });
 
 describe("task storage", () => {
-  it.each(["quick", "standard"] as const)("binds, replaces and clears ordered specs in %s without changing the schema", (format) => {
-    const a = ".pinni/spec/规则/计算.md";
-    const b = ".pinni/spec/legacy.MD";
-    for (const key of [a, b]) writeAtomic(root, key, "SPEC_BODY");
-    const task = createTask(root, { id: "rules", title: "Calculation", actor: "Alice", format, specs: [b, a.replaceAll("/", "\\"), a] });
-    expect(task.meta).toMatchObject({ schemaVersion: 1, specs: [b, a] });
-    expect(JSON.stringify(task.files)).not.toContain("SPEC_BODY");
-    const saved = updateTask(root, "rules", { expectedRevision: task.revision, metadata: { custom: 42 } });
-    expect(saved.meta.specs).toEqual([b, a]);
-    const next = updateTask(root, "rules", { expectedRevision: saved.revision, specs: [a] });
-    expect(next.meta.specs).toEqual([a]);
-    expect(() => updateTask(root, "rules", { expectedRevision: saved.revision, specs: [] })).toThrow(expect.objectContaining({ code: "REVISION_CONFLICT" }));
-    expect(readTask(root, "rules")).toEqual(next);
-    const cleared = updateTask(root, "rules", { expectedRevision: next.revision, metadata: { specs: [] } });
-    expect(cleared.meta).not.toHaveProperty("specs");
-    expect(cleared.meta.custom).toBe(42);
+  it.each(["quick", "standard"] as const)("keeps a legacy specs field in %s as plain metadata without loading it", (format) => {
+    const spec = ".pinni/spec/legacy.md";
+    writeAtomic(root, spec, "LEGACY_BODY");
+    const task = createTask(root, { id: "rules", title: "Calculation", actor: "Alice", format });
+    expect(task.meta).not.toHaveProperty("specs");
+    const saved = updateTask(root, "rules", { expectedRevision: task.revision, metadata: { specs: [spec], custom: 42 } });
+    expect(saved.meta).toMatchObject({ schemaVersion: 1, specs: [spec], custom: 42 });
+    const kept = updateTask(root, "rules", { expectedRevision: saved.revision, plan: "- [ ] S2: next\n" });
+    expect(kept.meta.specs).toEqual([spec]);
+    expect(JSON.stringify(context(root, { id: "rules" }))).not.toContain("LEGACY_BODY");
   });
 
-  it("rejects invalid spec writes from drafts, shortcuts and metadata before persisting any changes", () => {
-    const input = { id: "bad", actor: "Alice", title: "Bad", prd: "Acceptance" };
-    const task = createTask(root, { ...input, id: "original", specs: [] });
-    expect(task.meta).not.toHaveProperty("specs");
+  it("extracts PRD-referenced specs outside code fences and reports missing or unsafe ones without blocking writes", () => {
+    writeAtomic(root, ".pinni/spec/ok.md", "OK");
     writeAtomic(root, ".pinni/spec/file.txt", "text");
     fs.mkdirSync(path.join(root, ".pinni/spec/dir.md"));
-    for (const key of ["C:\\rules.md", "/rules.md", ".pinni/spec/../project.md", ".pinni/spec/file.txt",
-      ".pinni/spec/dir.md", ".pinni/project.md", ".pinni/spec/file.txt/child.md", ".pinni/spec/missing.md"]) {
-      const error = expect.objectContaining({ code: key.endsWith("missing.md") ? "NOT_FOUND" : "UNSAFE_PATH" });
-      const specs = [key];
-      expect(() => createTask(root, { ...input, specs })).toThrow(error);
-      expect(() => createAndStartTask(root, { ...input, specs }, { nativeId: "window", defaultActor: () => "Alice" })).toThrow(error);
-      expect(() => updateTask(root, "original", { expectedRevision: task.revision, metadata: { specs, owner: "Bob" } })).toThrow(error);
-    }
-    for (const specs of [null, "string", [1]]) {
-      expect(() => updateTask(root, "original", { expectedRevision: task.revision, metadata: { specs } })).toThrow(expect.objectContaining({ code: "INVALID_DATA" }));
-    }
-    expect(readTask(root, "original")).toEqual(task);
-    expect(fs.existsSync(path.join(root, ".pinni/tasks/bad"))).toBe(false);
+    const prd = [
+      "## 参考资料", "- .pinni/spec/ok.md 和 .pinni/spec/ok.md", "- .pinni/spec/missing.md", "- .pinni/spec/dir.md",
+      "- .pinni/spec/file.txt/child.md", "- .pinni/spec/../project.md", "- C:\\rules.md",
+      "```md", ".pinni/spec/fenced.md", "```",
+    ].join("\n");
+    expect(prdSpecs(prd)).toEqual([".pinni/spec/ok.md", ".pinni/spec/missing.md", ".pinni/spec/dir.md",
+      ".pinni/spec/file.txt/child.md", ".pinni/spec/../project.md"]);
+    const warnings = missingPrdSpecs(root, prd);
+    expect(warnings).toHaveLength(4);
+    expect(warnings[0]).toContain("不存在：.pinni/spec/missing.md");
+    for (const key of ["dir.md", "file.txt/child.md", "../project.md"]) expect(warnings.join("\n")).toContain(`路径无效：.pinni/spec/${key}`);
+    const task = createTask(root, { id: "draft", title: "Draft", actor: "Alice", prd });
+    expect(readTask(root, "draft").prd).toBe(task.prd);
     expect(listSessions(root)).toEqual([]);
-    expect(nativeSession(root, "generic", "window")).toBeUndefined();
   });
 
   it("round trips Unicode PRD, stable steps and extension fields in both formats", () => {

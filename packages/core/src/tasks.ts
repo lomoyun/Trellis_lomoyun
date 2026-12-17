@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { parse, stringify } from "yaml";
-import { canonicalJson, entries, hash, json, normalize, readText, relativeKey, safeName, specFile, withLock } from "./files.js";
+import fs from "node:fs";
+import path from "node:path";
+import { canonicalJson, entries, filePath, hash, json, normalize, readText, relativeKey, safeName, withLock } from "./files.js";
 import { LiteError, metadata, requiredText, type Task, type TaskMeta, type JsonObject } from "./model.js";
 import { changesFor, transact } from "./transactions.js";
 
@@ -82,19 +84,6 @@ export interface NewTask {
   format?: "quick" | "standard";
   prd?: string;
   plan?: string;
-  specs?: string[];
-}
-
-function setSpecs(root: string, meta: TaskMeta, value: unknown): void {
-  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
-    throw new LiteError("INVALID_DATA", "specs must be an array of paths");
-  }
-  const specs = [...new Set(value.map(relativeKey))];
-  for (const key of specs) {
-    if (!specFile(root, key)) throw new LiteError("NOT_FOUND", `Spec missing: ${key}`);
-  }
-  if (specs.length) meta.specs = specs;
-  else delete meta.specs;
 }
 
 export function assertTaskBrief(input: Pick<NewTask, "prd" | "format">): void {
@@ -113,7 +102,6 @@ export function prepareTask(root: string, input: NewTask): Omit<Task, "revision"
   if (entries(root, directory).length) throw new LiteError("CONFLICT", `Directory is not empty: ${directory}`);
   const now = new Date().toISOString();
   const meta: TaskMeta = { schemaVersion: 1, id, title: requiredText(input.title, "title"), creator: requiredText(input.actor, "actor"), owner: input.actor, status: "draft", createdAt: now, updatedAt: now };
-  if (input.specs !== undefined) setSpecs(root, meta, input.specs);
   return {
     directory, meta, format: input.format ?? "quick",
     prd: input.prd ?? `# ${input.title}\n\n## 目标\n\n## 范围（做 / 不做）\n\n## 硬约束\n\n## 验收标准\n\n## 参考资料\n`,
@@ -138,22 +126,17 @@ export interface TaskUpdate {
   metadata?: JsonObject;
   prd?: string;
   plan?: string;
-  specs?: string[];
 }
 
 export function updateTask(root: string, id: string, input: TaskUpdate): Task {
   return withLock(root, "project", () => {
     const task = readTask(root, id);
     assertRevision(task, input.expectedRevision);
-    const { specs, ...patch } = input.metadata ?? {};
-    if (input.specs !== undefined && specs !== undefined) {
-      throw new LiteError("CONFLICT", "不能同时通过 --input 和命令行指定 specs");
-    }
+    const patch = input.metadata ?? {};
     for (const field of ["id", "schemaVersion", "creator", "createdAt"]) {
       if (field in patch && patch[field] !== task.meta[field]) throw new LiteError("IMMUTABLE_FIELD", field);
     }
     task.meta = metadata({ ...task.meta, ...patch, updatedAt: new Date().toISOString() });
-    if (input.specs !== undefined || specs !== undefined) setSpecs(root, task.meta, input.specs ?? specs);
     task.prd = input.prd ?? task.prd;
     task.plan = input.plan ?? task.plan;
     transact(root, changesFor(root, taskFiles(task)));
@@ -172,5 +155,54 @@ export function expandTask(root: string, id: string, expected: string): Task {
     task.format = "standard";
     transact(root, changesFor(root, { ...taskFiles(task), [`${task.directory}/task.md`]: null }));
     return readTask(root, id);
+  });
+}
+
+export function cancelTask(root: string, id: string, input: { expectedRevision: string; reason?: string }): Task {
+  return withLock(root, "project", () => {
+    const task = readTask(root, id);
+    assertRevision(task, input.expectedRevision);
+    if (task.meta.status === "done" || task.meta.status === "cancelled") {
+      throw new LiteError("INVALID_STATUS", "已完成或已取消的任务不能取消");
+    }
+    const reason = input.reason?.trim();
+    task.meta = metadata({
+      ...task.meta, status: "cancelled", updatedAt: new Date().toISOString(),
+      ...(reason ? { cancelReason: reason } : {}),
+    });
+    transact(root, changesFor(root, taskFiles(task)));
+    return readTask(root, id);
+  });
+}
+
+function assertNoSymlinks(root: string, dir: string): void {
+  for (const entry of entries(root, dir)) {
+    const key = `${dir}/${entry.name}`;
+    if (entry.isSymbolicLink()) throw new LiteError("UNSAFE_PATH", `Symlink refused: ${key}`);
+    filePath(root, key);
+    if (entry.isDirectory()) assertNoSymlinks(root, key);
+  }
+}
+
+/** 只归档已结束的任务：整目录原字节移动，不改写 Trace。 */
+export function archiveTask(root: string, id: string): { id: string; from: string; to: string } {
+  return withLock(root, "project", () => {
+    const safeId = safeName(id);
+    const task = readTask(root, safeId);
+    if (task.meta.status !== "done" && task.meta.status !== "cancelled") {
+      throw new LiteError("INVALID_STATUS", "只能归档已完成或已取消的任务");
+    }
+    const from = task.directory;
+    const archiveDir = `${TASK_ROOT}/archive`;
+    const to = `${archiveDir}/${safeId}`;
+    assertNoSymlinks(root, from);
+    const src = filePath(root, from);
+    const dst = filePath(root, to);
+    if (fs.existsSync(dst) || entries(root, archiveDir).some((entry) => entry.name.toLowerCase() === safeId.toLowerCase())) {
+      throw new LiteError("CONFLICT", `归档目标已存在：${to}`);
+    }
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.renameSync(src, dst);
+    return { id: safeId, from, to };
   });
 }

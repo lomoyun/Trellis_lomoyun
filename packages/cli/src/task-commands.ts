@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { Command } from "commander";
 import {
-  assertTaskBrief, checkpoint, checkpointInput, createAndStartTask, createTask, expandTask, LiteError,
-  listTasks, readTask, requiredText, resolveTaskSession, selectedSession, startTaskSession, updateTask,
+  archiveTask, assertTaskBrief, cancelTask, checkpoint, checkpointInput, createAndStartTask, createTask, expandTask, LiteError,
+  listTasks, missingPrdSpecs, readTask, requiredText, resolveTaskSession, selectedSession, startTaskSession, updateTask,
   verificationPrd, type ContextView, type EventType, type JsonObject, type NewTask,
 } from "@pinni/core";
 import { autoCommit, attributeFiles } from "./autocommit.js";
@@ -14,38 +14,36 @@ export function taskCommands(program: Command): void {
   tasks.command("list").option("--archive", "Include archive").action((options) => wrap(tasks, () => listTasks(runtime(tasks).root, options.archive)));
   tasks.command("show <id>").action((id: string) => wrap(tasks, () => readTask(runtime(tasks).root, id)));
   tasks.command("new <title>").option("--id <id>").option("--standard").option("--prd <file>").option("--plan <file>")
-    .option("--brief <text>", "直接填写任务正文，与 --prd 互斥")
-    .option("--spec <path>", "绑定 .pinni/spec/ 下已有的 Markdown 文件，可重复；接手时由 context 加载", collect)
+    .option("--brief <text>", "直接填写任务正文，与 --prd 互斥；正文写出 .pinni/spec/ 路径即在接手时带入")
     .option("--start", "创建并绑定会话，需要非空的 --brief 或 --prd")
     .action((title: string, options) => wrap(tasks, () => {
       const env = runtime(tasks); writable(env);
       if (options.brief !== undefined && options.prd !== undefined) throw new LiteError("CONFLICT", "--brief 与 --prd 不能同时使用");
       const input: Omit<NewTask, "actor"> = {
         title, id: options.id, format: options.standard ? "standard" : "quick",
-        prd: options.brief ?? optionalText(options.prd), plan: optionalText(options.plan), specs: options.spec,
+        prd: options.brief ?? optionalText(options.prd), plan: optionalText(options.plan),
       };
       if (!options.start) {
         if (options.brief !== undefined) assertTaskBrief(input);
-        return createTask(env.root, { ...input, actor: actor(env) });
+        const task = createTask(env.root, { ...input, actor: actor(env) });
+        return withSpecWarnings(env.root, task.prd, { ...task });
       }
       const started = createAndStartTask(env.root, input, {
         explicitSession: env.session, platform: env.platform, nativeId: env.nativeId,
         actor: env.actor, defaultActor: () => defaultUser(env.root),
       });
       const { meta, revision, format, directory } = started.task;
-      return { task: { meta, revision, format, directory }, ...bindingReceipt(started) };
+      return withSpecWarnings(env.root, started.task.prd, { task: { meta, revision, format, directory }, ...bindingReceipt(started) });
     }));
   tasks.command("update <id>").requiredOption("--expect <revision>").option("--prd <file>").option("--plan <file>")
-    .option("--input <file>", "元数据补丁 JSON；specs 数组与命令行绑定选项互斥，空数组清除绑定")
-    .option("--spec <path>", "用 .pinni/spec/ 下已有的 Markdown 文件替换全部绑定，可重复；不传则保留", collect)
-    .option("--clear-specs", "清除全部绑定，与 --spec 互斥")
+    .option("--input <file>", "元数据补丁 JSON")
     .action((id: string, options) => wrap(tasks, () => {
       const env = runtime(tasks); writable(env);
-      if (options.clearSpecs && options.spec) throw new LiteError("CONFLICT", "--clear-specs 与 --spec 不能同时使用");
-      return updateTask(env.root, id, {
+      const task = updateTask(env.root, id, {
         expectedRevision: options.expect, metadata: options.input ? inputFile(options.input) : undefined,
-        prd: optionalText(options.prd), plan: optionalText(options.plan), specs: options.clearSpecs ? [] : options.spec,
+        prd: optionalText(options.prd), plan: optionalText(options.plan),
       });
+      return withSpecWarnings(env.root, task.prd, { ...task });
     }));
   tasks.command("expand <id>").requiredOption("--expect <revision>").action((id: string, options) => wrap(tasks, () => {
     const env = runtime(tasks); writable(env);
@@ -55,7 +53,23 @@ export function taskCommands(program: Command): void {
     .option("--view <view>", "设置会话视图：execute | verify | full")
     .option("--files <path>", "声明代码文件归属，可重复；已修改的文件不能自动提交", collect)
     .action((id: string, options) => wrap(tasks, () => startTask(runtime(tasks), id, options)));
+  tasks.command("cancel <id>").requiredOption("--expect <revision>").option("--reason <text>", "取消原因")
+    .action((id: string, options) => wrap(tasks, () => {
+      const env = runtime(tasks); writable(env);
+      return cancelTask(env.root, id, { expectedRevision: options.expect, reason: options.reason });
+    }));
+  tasks.command("archive <id>").description("把已完成或已取消的任务原样移入 .pinni/tasks/archive/")
+    .action((id: string) => wrap(tasks, () => {
+      const env = runtime(tasks); writable(env);
+      return { archived: true, ...archiveTask(env.root, id) };
+    }));
   checkpointCommand(tasks, "finish", "done");
+}
+
+/** 只提示、不拦截；没有问题时回执结构不变。 */
+function withSpecWarnings(root: string, prd: string, receipt: JsonObject): JsonObject {
+  const warnings = missingPrdSpecs(root, prd);
+  return warnings.length ? { ...receipt, warnings } : receipt;
 }
 
 function startTask(env: Runtime, id: string, options: { expect: string; files?: string[]; view?: ContextView }): unknown {

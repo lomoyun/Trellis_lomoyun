@@ -12,7 +12,6 @@ export interface TaskMeta extends JsonObject {
   status: Status;
   createdAt: string;
   updatedAt: string;
-  specs?: string[];
 }
 
 export interface Task {

@@ -26,7 +26,7 @@ it("keeps a short Chinese entry and loads collaboration guidance on demand", () 
   }
   expect(entry).not.toContain("六要素");
   expect(entry).toContain("next 仅供参考");
-  expect(entry).toContain("按需在 .pinni/spec/ 记录代码看不出的业务规则与关键决策，不抄代码或目录结构。");
+  expect(entry).toContain("代码看不出的业务规则与关键决策按需写入 .pinni/spec/；PRD 写出其路径，接手时自动带入。");
   expect(entry).not.toMatch(/index\.md|--spec|--tried/);
   expect(readText(root, ".pinni/project.md")).toBe("# 项目说明\n\n只记录项目背景、验证命令，以及代码表面看不出的全局开发要求与硬约束；\n不重复抄写代码或目录结构。\n");
   for (const rule of ["同级主力模型", "次一级主力代码模型", "轻量模型", "六要素", "连续 2 次返工失败"]) {
@@ -70,10 +70,10 @@ it("preserves a user-edited subagent model and all state on an update conflict",
   expect(snapshot()).toEqual(before);
 });
 
-it.each(HOOK_PLATFORMS)("shares explicit dependencies across mapped %s views without writing or leaking review history", (platform) => {
+it.each(HOOK_PLATFORMS)("shares PRD-referenced dependencies across mapped %s views without writing or leaking review history", (platform) => {
   const spec = ".pinni/spec/limits.md";
   writeAtomic(root, spec, "LIMIT_RULE");
-  const task = createTask(root, { id: "limits", title: "Limits", actor: "Alice", prd: "验收：保留边界", plan: "PRIVATE_PLAN", specs: [spec] });
+  const task = createTask(root, { id: "limits", title: "Limits", actor: "Alice", prd: `验收：保留边界\n规则：${spec}\n`, plan: "PRIVATE_PLAN" });
   const writer = bindSession(root, createSession(root, { human: "Alice", platform }).id, "limits");
   checkpoint(root, "limits", { session: writer, input: {
     schemaVersion: 1, expectedRevision: task.revision, key: "a", type: "handoff", summary: "PRIVATE_SUMMARY",
