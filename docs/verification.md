@@ -1,3 +1,8 @@
+---
+status: superseded
+superseded_by: docs/contracts.md
+---
+
 # Verification record — 2026-09-07
 
 Environment: Windows / PowerShell, Node 22.20.0, pnpm 10.32.1.

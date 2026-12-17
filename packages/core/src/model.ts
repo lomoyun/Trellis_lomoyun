@@ -12,10 +12,11 @@ export interface TaskMeta extends JsonObject {
   status: Status;
   createdAt: string;
   updatedAt: string;
+  specs?: string[];
 }
 
 export interface Task {
-  format: "quick" | "standard" | "legacy";
+  format: "quick" | "standard";
   meta: TaskMeta;
   prd: string;
   plan: string;
@@ -30,11 +31,24 @@ export interface Actor {
   agent?: string;
 }
 
+export type ContextView = "execute" | "verify" | "full";
+
+export function contextView(value: unknown): ContextView {
+  if (value === "execute" || value === "verify" || value === "full") return value;
+  throw new LiteError("INVALID_VIEW", "视图必须为 execute、verify 或 full");
+}
+
 export interface Session {
   schemaVersion: 1;
   id: string;
   actor: Actor;
   task?: string;
+  view?: ContextView;
+  updatedAt?: string;
+}
+
+export function resolveContextView(session?: Session, view?: ContextView): ContextView {
+  return contextView(view ?? process.env.PINNI_CONTEXT_VIEW ?? session?.view ?? "execute");
 }
 
 export const EVENT_TYPES = ["checkpoint", "decision", "milestone", "block", "verify", "handoff", "done", "native-goal"] as const;
@@ -62,7 +76,9 @@ export interface TraceEvent extends CheckpointInput {
 }
 
 export class LiteError extends Error {
-  constructor(public code: string, message: string) {
+  get currentRevision(): unknown { return this.details?.currentRevision; }
+
+  constructor(public code: string, message: string, public details?: JsonObject) {
     super(message);
     this.name = "LiteError";
   }

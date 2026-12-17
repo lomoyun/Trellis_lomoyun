@@ -2,12 +2,12 @@
   "private": true,
   "packageManager": "pnpm@10.32.1",
   "scripts": {
-    "build": "pnpm --filter @trellis-lite/core build && pnpm --filter @trellis-lite/cli build",
-    "typecheck": "pnpm --filter @trellis-lite/core build && pnpm -r typecheck",
+    "build": "pnpm --filter @pinni/core build && pnpm --filter @pinni/cli build",
+    "typecheck": "pnpm --filter @pinni/core build && pnpm -r typecheck",
     "lint": "pnpm -r lint",
     "test": "pnpm build && pnpm -r test",
     "check": "pnpm lint && pnpm typecheck && pnpm test",
     "smoke:pack": "pnpm build && node scripts/pack-smoke.mjs",
-    "tll": "node packages/cli/bin/tll.js"
+    "pinni": "node packages/cli/bin/pinni.js"
   }
 }

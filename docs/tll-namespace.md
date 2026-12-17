@@ -1,4 +1,11 @@
+---
+status: superseded
+superseded_by: docs/contracts.md
+---
+
 # TLL namespace change — 2026-09-07
+
+Historical migration record. For current commands and storage rules, see [Pinni contracts](contracts.md).
 
 ## Scope and decisions
 
