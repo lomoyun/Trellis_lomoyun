@@ -1,11 +1,11 @@
 {
-  "name": "@trellis-lite/cli",
+  "name": "@pinni/cli",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "Lightweight coding-agent project context",
   "bin": {
-    "tll": "./bin/tll.js"
+    "pinni": "./bin/pinni.js"
   },
   "files": [
     "dist",
@@ -21,7 +21,7 @@
   },
   "license": "AGPL-3.0-only",
   "dependencies": {
-    "@trellis-lite/core": "workspace:*",
+    "@pinni/core": "workspace:*",
     "commander": "^12.1.0"
   },
   "devDependencies": {

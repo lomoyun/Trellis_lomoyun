@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { changesFor, localUserFiles, readLocalUser, readText, recover, transact, withLock, writeAtomic } from "../src/index.js";
 
 let root: string;
-beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "tll-user-storage-")); });
+beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "pinni-user-storage-")); });
 afterEach(async () => { await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10 }); });
 
 it("reads missing identity without creating local state", () => {
@@ -22,9 +22,9 @@ it("round-trips a Unicode user and rolls back identity with accompanying project
 });
 
 it("rejects unsupported or empty stored identity instead of silently choosing another actor", () => {
-  writeAtomic(root, ".tll/.local/user.json", '{"schemaVersion":2,"name":"Alice"}');
+  writeAtomic(root, ".pinni/.local/user.json", '{"schemaVersion":2,"name":"Alice"}');
   expect(() => readLocalUser(root)).toThrow("Unknown local user version");
-  writeAtomic(root, ".tll/.local/user.json", '{"schemaVersion":1,"name":" "}');
+  writeAtomic(root, ".pinni/.local/user.json", '{"schemaVersion":1,"name":" "}');
   expect(() => readLocalUser(root)).toThrow("nonempty");
   expect(() => localUserFiles(" ")).toThrow("nonempty");
 });

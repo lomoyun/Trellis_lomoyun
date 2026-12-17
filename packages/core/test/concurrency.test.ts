@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { bindSession, createSession, createTask, readTrace, writeAtomic } from "../src/index.js";
 
 let root: string;
-beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "tll-concurrency-")); });
+beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "pinni-concurrency-")); });
 afterEach(async () => { await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); });
 
 function writer(args: string[]): Promise<number | null> {
@@ -39,6 +39,7 @@ it("serializes independent processes appending to the same session trace", async
 });
 
 it("does not steal a lock just because its timestamp is old", async () => {
-  writeAtomic(root, ".tll/.local/locks/project.lock", '{"pid":1,"at":"2000-01-01"}');
+  writeAtomic(root, ".pinni/.local/locks/project.lock", '{"pid":1,"at":"2000-01-01"}');
   expect(() => createTask(root, { title: "No", actor: "alice" })).toThrow("another writer");
+  expect(fs.existsSync(path.join(root, ".pinni/.gitignore"))).toBe(false);
 });

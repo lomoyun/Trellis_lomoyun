@@ -1,22 +1,23 @@
-import { hash, handoffPath, json, object, readText, relativeKey, safeName, withLock, writeAtomic, type Session, type TraceEvent } from "@trellis-lite/core";
+import { listSessions, readSession, hash, handoffPath, json, object, readText, relativeKey, safeName, withLock, writeAtomic, type Session, type TraceEvent } from "@pinni/core";
 import { git, gitHead, stagedPaths } from "./git.js";
 import { policyApplies, readPolicy } from "./policy.js";
 
-interface Attribution { baseHead: string | null; files: Record<string, { clean: boolean }> }
+interface Attribution { task: string; baseHead: string | null; files: Record<string, { clean: boolean }> }
 export interface CommitResult { status: "off" | "skipped" | "committed" | "failed"; reason?: string; commit?: string; files?: string[] }
 
 export function attributeFiles(root: string, session: Session, files: string[]): void {
-  const attribution: Attribution = { baseHead: gitHead(root), files: {} };
+  if (!session.task) throw new Error("请先绑定任务");
+  const attribution: Attribution = { task: session.task, baseHead: gitHead(root), files: {} };
   for (const name of files) {
     const key = relativeKey(name);
-    if (key.startsWith(".tll/")) continue;
-    attribution.files[key] = { clean: git(root, ["status", "--porcelain", "--", key]) === "" || readText(root, key) === null };
+    if (key.toLowerCase().startsWith(".pinni/")) continue;
+    attribution.files[key] = { clean: git(root, ["status", "--porcelain", "--", key]) === "" };
   }
   withLock(root, "project", () => writeAtomic(root, attributionPath(session.id), json(attribution)));
 }
 
 function attributionPath(session: string): string {
-  return `.tll/.local/attribution/${safeName(session)}.json`;
+  return `.pinni/.local/attribution/${safeName(session)}.json`;
 }
 
 function codeFiles(root: string, session: Session, requested: string[]): string[] | null {
@@ -24,10 +25,10 @@ function codeFiles(root: string, session: Session, requested: string[]): string[
   const text = readText(root, attributionPath(session.id));
   if (text === null) return null;
   const data = object(JSON.parse(text));
-  if (data.baseHead !== gitHead(root)) return null;
+  if (data.task !== session.task || data.baseHead !== gitHead(root)) return null;
   const files = object(data.files);
   const keys = requested.map(relativeKey);
-  return keys.every((key) => !key.startsWith(".tll/") && object(files[key]).clean === true) ? keys : null;
+  return keys.every((key) => !key.toLowerCase().startsWith(".pinni/") && Object.hasOwn(files, key) && object(files[key]).clean === true) ? keys : null;
 }
 
 function snapshotMatches(root: string, event: TraceEvent): boolean {
@@ -47,30 +48,37 @@ function commitFiles(root: string, files: string[], event: TraceEvent): CommitRe
     return { status: "committed", commit: gitHead(root) ?? undefined, files };
   } catch (error) {
     // 保留记录和已暂存文件；重试凭据只认可本次路径和字节。
-    writeAtomic(root, `.tll/.local/commit-retries/${event.id}.json`, json({ files: before }));
+    writeAtomic(root, `.pinni/.local/commit-retries/${event.id}.json`, json({ files: before }));
     return { status: "failed", reason: String(error), files };
   }
 }
 
 function retryOwnIndex(root: string, event: TraceEvent, staged: string[]): boolean {
-  const raw = readText(root, `.tll/.local/commit-retries/${event.id}.json`);
+  const raw = readText(root, `.pinni/.local/commit-retries/${event.id}.json`);
   if (raw === null) return false;
   const files = object(object(JSON.parse(raw)).files);
   return staged.every((key) => key in files && readText(root, key) === files[key] && git(root, ["diff", "--name-only", "--", key]) === "");
 }
 
-export function autoCommit(root: string, event: TraceEvent, options: { session: Session; files?: string[] }): CommitResult {
+export function autoCommit(root: string, event: TraceEvent, options: { session: Session; files?: string[]; autoResolved?: boolean; explicit?: boolean }): CommitResult {
   try {
-    const policy = readPolicy(root);
-    if (!policy || !policyApplies(policy, options.session, event.task)) return { status: "off" };
     return withLock(root, "project", () => {
+      const policy = readPolicy(root);
+      if (!policy || !policyApplies(policy, options.session, event.task)) return { status: "off" };
+      if (options.session.id !== event.session || readSession(root, event.session).task !== event.task) {
+        return { status: "skipped", reason: "会话与当前任务不符" };
+      }
+      if ((options.autoResolved || options.explicit === false) &&
+          (policy.duration === "session" || listSessions(root).filter((item) => item.task === event.task).length !== 1)) {
+        return { status: "skipped", reason: "此授权或并发任务需要显式 --session" };
+      }
       if (git(root, ["diff", "--name-only", "--diff-filter=U"])) return { status: "skipped", reason: "Merge conflicts exist" };
       const staged = stagedPaths(root);
       if (staged.length && !retryOwnIndex(root, event, staged)) return { status: "skipped", reason: "Pre-existing staged changes; index left untouched" };
       if (!snapshotMatches(root, event)) return { status: "skipped", reason: "Task changed after checkpoint" };
       const code = policy.scope === "task" ? codeFiles(root, options.session, options.files ?? []) : [];
       if (code === null) return { status: "skipped", reason: "Code ownership is ambiguous or base HEAD changed" };
-      const trace = `.tll/tasks/${event.task}/trace/${event.session}.jsonl`;
+      const trace = `.pinni/tasks/${event.task}/trace/${event.session}.jsonl`;
       const files = [...Object.keys(event.snapshots), trace, ...code];
       if (event.type === "handoff") files.push(handoffPath(event));
       return commitFiles(root, files, event);

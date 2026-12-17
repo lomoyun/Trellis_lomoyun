@@ -1,4 +1,11 @@
-# Lite implementation tracker
+---
+status: superseded
+superseded_by: docs/contracts.md
+---
+
+# Lite implementation tracker (historical)
+
+This records the original fork. For Pinni use [the current contracts](contracts.md) and [README](../README.md).
 
 Accepted scope: preserve Task / PRD / Plan / per-session Trace, scoped project
 knowledge, portable context and handoff. Single main agent; native planning
