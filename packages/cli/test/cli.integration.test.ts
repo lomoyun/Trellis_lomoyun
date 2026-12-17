@@ -4,14 +4,14 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { readText, writeAtomic } from "@trellis-lite/core";
+import { readText, writeAtomic } from "@pinni/core";
 import { git } from "../src/git.js";
 import { ENTRY, HOOK_PLATFORMS } from "../src/platforms.js";
 
-const bin = fileURLToPath(new URL("../bin/tll.js", import.meta.url));
+const bin = fileURLToPath(new URL("../bin/pinni.js", import.meta.url));
 let root: string;
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "tll-cli-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "pinni-cli-"));
   git(root, ["init", "-q"]);
   git(root, ["config", "user.name", "Alice"]);
   git(root, ["config", "user.email", "alice@example.test"]);
@@ -20,7 +20,7 @@ afterEach(async () => { await fs.promises.rm(root, { recursive: true, force: tru
 
 function run(args: string[], input?: unknown): { status: number | null; data: Record<string, unknown>; output: string } {
   const result = spawnSync(process.execPath, [bin, "--root", root, ...args], { input: input === undefined ? undefined : JSON.stringify(input), encoding: "utf8", windowsHide: true });
-  return { status: result.status, data: result.stdout ? JSON.parse(result.stdout) : {}, output: result.stdout + result.stderr };
+  return { status: result.status, data: result.stdout && !args.includes("--text") ? JSON.parse(result.stdout) : {}, output: result.stdout + result.stderr };
 }
 
 function files(directory = root, includeLocal = false): string[] {
@@ -31,10 +31,10 @@ function files(directory = root, includeLocal = false): string[] {
   });
 }
 
-it("installs at most five shared files and updates idempotently", () => {
+it("installs six shared files and updates idempotently", () => {
   expect(run(["init"]).status).toBe(0);
   expect(readText(root, "AGENTS.md")).toContain(ENTRY);
-  expect(files().length).toBeLessThanOrEqual(5);
+  expect(files().length).toBe(6);
   expect(files().reduce((sum, key) => sum + Buffer.byteLength(readText(root, key) ?? ""), 0)).toBeLessThanOrEqual(30 * 1024);
   expect(run(["update", "--dry-run"]).data.changes).toEqual([]);
   expect(run(["update"]).data.changed).toEqual([]);
@@ -73,22 +73,68 @@ it("blocks all mutations in plan/read-only mode", () => {
   expect(run(["--read-only", "task", "new", "Must not exist"]).data).toHaveProperty("error.code", "READ_ONLY");
   expect(run(["--read-only", "session", "new"]).data).toHaveProperty("error.code", "READ_ONLY");
   expect(files()).toEqual(before);
-  expect(fs.existsSync(path.join(root, ".tll"))).toBe(false);
+  expect(fs.existsSync(path.join(root, ".pinni"))).toBe(false);
 });
 
-it("exposes explicit directory migration and keeps its preview and plan mode read-only", () => {
-  writeAtomic(root, ".trellis/config.yaml", "schemaVersion: 1\nproduct: trellis-lite\n");
-  expect(run(["init"]).data).toHaveProperty("error.code", "MIGRATION_REQUIRED");
-  expect(run(["task", "list"]).data).toHaveProperty("error.code", "MIGRATION_REQUIRED");
-  expect(run(["migrate", "--rename-directory", "--dry-run"]).data.applied).toBe(false);
-  expect(run(["--read-only", "migrate", "--rename-directory", "--apply"]).data).toHaveProperty("error.code", "READ_ONLY");
-  expect(fs.existsSync(path.join(root, ".tll"))).toBe(false);
-  expect(run(["migrate", "--rename-directory", "--apply"]).data.applied).toBe(true);
-  expect(run(["migrate", "--apply"]).status).toBe(0);
-  expect(run(["init"]).status).toBe(0);
-  expect(run(["context"]).status).toBe(0);
-  expect(fs.existsSync(path.join(root, ".trellis"))).toBe(false);
-});
+it("uses the real ignore result and supports plain text and explicit opt-out", () => {
+  expect(run(["init", "--no-root-gitignore"]).status).toBe(0);
+  expect(readText(root, ".gitignore")).toBeNull();
+  expect(run(["status"]).data.localIgnored).toBe(true);
+  writeAtomic(root, ".pinni/.gitignore", "# not ignored\n");
+  expect(run(["status"]).data.localIgnored).toBe(false);
+  expect(run(["update", "--no-root-gitignore"]).status).toBe(0);
+  expect(readText(root, ".gitignore")).toBeNull();
+  expect(run(["update"]).status).toBe(0);
+  expect(readText(root, ".gitignore")).toContain("PINNI:START");
+  const guide = run(["guide"]).data;
+  expect(guide.topic).toBe("collaboration");
+  expect(run(["guide", "collaboration", "--text"]).output.trim()).toBe(String(guide.content).trim());
+  expect(run(["status", "--text"]).output).toContain("登记用户：Alice");
+}, 30000);
+
+it("isolates windows and rejects ambiguous, mixed or unauthorized checkpoint requests", () => {
+  run(["init"]);
+  const revision = String(run(["task", "new", "Task", "--id", "one"]).data.revision);
+  const record = ["checkpoint", "one", "--expect", revision, "--summary", "One"];
+  expect(run(record).data).toHaveProperty("error.code", "SESSION_REQUIRED");
+  const start = ["task", "start", "one", "--expect"];
+  const first = run([...start, revision]).data;
+  const current = String((first.task as { revision: string }).revision);
+  record[3] = current;
+  const sent = run([...record, "--type", "verify", "--check", "test OK", "--unverified", "host", "--changed", "src/a", "--blocker", "none", "--next", "review"]);
+  expect(sent.data.autoResolved).toBe(true);
+  expect(sent.data).toHaveProperty("event.evidence", { checks: ["test OK"], unverified: ["host"], files: ["src/a"], blockers: ["none"], next: ["review"] });
+  expect(run([...record, "--input", "no-such-file"]).data).toHaveProperty("error.code", "CONFLICT");
+  for (const type of ["handoff", "done"]) expect(run([...record, "--type", type]).data).toHaveProperty("error.code", "INVALID_EVENT");
+  expect(run([...start, "old"]).data).toHaveProperty("error.currentRevision", current);
+  expect(run([...start, current]).status).toBe(0);
+  expect(run(["session", "list"]).data.sessions).toHaveLength(2);
+  const ambiguous = run(record).data;
+  expect(ambiguous).toHaveProperty("error.code", "SESSION_AMBIGUOUS");
+  expect(ambiguous).toHaveProperty("error.candidates", expect.arrayContaining([(first.session as { id: string }).id]));
+}, 45000);
+
+it("maps verify sessions into read-only hooks without leaking a plan at startup", () => {
+  run(["init"]);
+  writeAtomic(root, "plan.md", "PRIVATE_PLAN");
+  const task = run(["task", "new", "Goal", "--plan", path.join(root, "plan.md"), "--id", "demo"]).data;
+  const mapped = ["--platform", "codex", "--native-session", "original"];
+  const local = run(["session", "new", "--view", "verify", ...mapped]).data;
+  expect(local.view).toBe("verify");
+  const started = run(["task", "start", "demo", "--expect", String(task.revision), ...mapped]);
+  expect(started.data).toHaveProperty("session.id", local.id);
+  expect(started.output).not.toContain("PRIVATE_PLAN");
+  const hook = ["hook", "--platform", "codex"];
+  const bound = run(hook, { session_id: "original" });
+  expect(bound.status).toBe(0);
+  expect(bound.output).toContain("独立核对");
+  expect(bound.output).not.toContain("PRIVATE_PLAN");
+  const fresh = run(hook, { session_id: "another" });
+  expect(fresh.output).toContain("candidates");
+  expect(fresh.output).not.toContain("PRIVATE_PLAN");
+  expect(run(["context", "demo", "--session", String(local.id)]).output).not.toContain("PRIVATE_PLAN");
+  expect(run(["context", "demo", "--view", "full", ...mapped]).output).toContain("PRIVATE_PLAN");
+}, 30000);
 
 it("runs task/new/start/import/checkpoint/handoff/finish from built CLI", () => {
   run(["init"]);
@@ -113,5 +159,5 @@ it("runs task/new/start/import/checkpoint/handoff/finish from built CLI", () => 
   }
   expect(run([...base, "task", "finish", "demo", "--expect", String(imported.data.revision), "--summary", "Complete", "--key", "finish"]).status).toBe(0);
   expect(run(["task", "show", "demo"]).data).toHaveProperty("meta.status", "done");
-  expect(files().some((file) => file.startsWith(".tll/workspace/") && file.endsWith(".md"))).toBe(true);
+  expect(files().some((file) => file.startsWith(".pinni/workspace/") && file.endsWith(".md"))).toBe(true);
 }, 30_000);

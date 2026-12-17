@@ -6,10 +6,10 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const temp = fs.mkdtempSync(path.join(os.tmpdir(), "tll-pack-"));
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), "pinni-pack-"));
 const pnpm = process.env.npm_execpath;
 if (!pnpm) throw new Error("Run through pnpm smoke:pack");
-const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && !key.startsWith("TLL_")));
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_") && !key.startsWith("PINNI_")));
 
 function node(args, cwd = root) {
   const result = spawnSync(process.execPath, args, { cwd, env, encoding: "utf8", windowsHide: true, timeout: 120_000 });
@@ -23,7 +23,7 @@ try {
     const report = JSON.parse(node([pnpm, "pack", "--json", "--pack-destination", temp], path.join(root, "packages", name)));
     assert(report.files.some((file) => file.path === "LICENSE"));
     assert(report.files.some((file) => file.path === "COPYRIGHT"));
-    assert(!report.files.some((file) => file.path.endsWith(".py") || /(?:channel|mem|subagent)\//.test(file.path)));
+    assert(!report.files.some((file) => file.path.endsWith(".py") || /migrate-to-pinni|dist\/(?:migration|namespace)\./.test(file.path) || /(?:channel|mem|subagent)\//.test(file.path)));
     packed.push(report);
   }
   const app = path.join(temp, "app");
@@ -33,54 +33,51 @@ try {
   const tarballs = fs.readdirSync(temp).filter((name) => name.endsWith(".tgz")).map((name) => path.join(temp, name));
   const coreTarball = tarballs.find((file) => path.basename(file).includes("-core-"));
   assert(coreTarball);
-  fs.writeFileSync(path.join(app, "package.json"), JSON.stringify({ private: true, pnpm: { overrides: { "@trellis-lite/core": `file:${coreTarball.replace(/\\/g, "/")}` } } }));
+  fs.writeFileSync(path.join(app, "package.json"), JSON.stringify({ private: true, pnpm: { overrides: { "@pinni/core": `file:${coreTarball.replace(/\\/g, "/")}` } } }));
   node([pnpm, "add", "--prefer-offline", "--prod", "--ignore-scripts", ...tarballs], app);
-  const installed = path.join(app, "node_modules/@trellis-lite/cli");
-  const bin = path.join(installed, "bin/tll.js");
-  function tll(args) { return JSON.parse(node([bin, "--root", project, ...args], app)); }
-  const init = tll(["init", "-u", "smoke"]);
+  const installed = path.join(app, "node_modules/@pinni/cli");
+  const bin = path.join(installed, "bin/pinni.js");
+  const run = (...args) => JSON.parse(node([bin, "--root", project, ...args], app));
+  const init = run("init", "-u", "smoke");
   assert.equal(init.user, "smoke");
-  const sharedFiles = fs.readdirSync(path.join(project, ".tll")).filter((name) => name !== ".local").length + 1;
-  assert.equal(sharedFiles, 5);
-  const entry = fs.readFileSync(path.join(project, "AGENTS.md"), "utf8").replace(/\s+/g, " ");
-  for (const instruction of [
-    "Main agent owns delivery.",
-    "Every requested repository change belongs to a Task, including small edits",
-    "Minimal write lifecycle",
-    "Perform startup operations only when needed",
-    "Keep revision checks, not redundant reads",
-    "Default to direct execution",
-    "Subagents may implement/self-test but must not mutate TLL state, commit/push or delegate",
-    "Use gpt-5.6-sol / xhigh",
-    "if unavailable or unconfirmable, report once and continue with the main agent, without substitution",
-    "one final evidence checkpoint, then finish",
-    "Never store hidden reasoning, raw chat or secrets",
-    "Read-only work needs no Task lifecycle",
-    "Report implementation, verification, TLL status, commit and push separately",
-    "Never auto-push",
-  ]) assert(entry.includes(instruction), `Packed entry missing: ${instruction}`);
-  const ignorePath = path.join(project, ".tll/.gitignore");
+  const sharedFiles = fs.readdirSync(path.join(project, ".pinni")).filter((name) => name !== ".local").length + 2;
+  assert.equal(sharedFiles, 6);
+  assert.equal(fs.readFileSync(path.join(project, ".gitignore"), "utf8"), "# >>> PINNI:START >>>\n.pinni/.local/\n# <<< PINNI:END <<<\n");
+  const entry = fs.readFileSync(path.join(project, "AGENTS.md"), "utf8");
+  assert(Buffer.byteLength(entry) <= 2.8 * 1024);
+  assert(entry.includes("pinni guide collaboration"));
+  assert(run("guide", "collaboration").content.includes("连续 2 次返工失败"));
+  const ignorePath = path.join(project, ".pinni/.gitignore");
   const customIgnore = "/.local/\n# Retained legacy rules\n.runtime/\n*.tmp\n";
   fs.writeFileSync(ignorePath, customIgnore);
-  assert.deepEqual(tll(["update", "--dry-run"]).conflicts, []);
-  tll(["update"]);
+  assert.deepEqual(run("update", "--dry-run").conflicts, []);
+  run("update");
   assert.equal(fs.readFileSync(ignorePath, "utf8"), customIgnore);
-  const task = tll(["task", "new", "Packed task", "--id", "packed"]);
+  const task = run("task", "new", "Packed task", "--id", "packed");
   assert.equal(task.meta.id, "packed");
   assert.equal(task.meta.creator, "smoke");
-  assert(task.prd.includes("One independently deliverable outcome"));
-  const session = tll(["session", "new"]);
-  assert.equal(session.actor.human, "smoke");
-  const started = tll(["--session", session.id, "task", "start", "packed", "--expect", task.revision]);
-  const event = tll(["--session", session.id, "checkpoint", "packed", "--expect", started.task.revision, "--summary", "Packed CLI works", "--key", "packed-smoke"]);
+  assert(task.prd.includes("验收标准"));
+  const started = run("task", "start", "packed", "--expect", task.revision);
+  assert.equal(started.session.actor.human, "smoke");
+  const event = run("checkpoint", "packed", "--expect", started.task.revision, "--summary", "PRIVATE_SUMMARY", "--type", "verify", "--check", "smoke OK");
+  assert.equal(event.autoResolved, true);
   assert.equal(event.git.status, "off");
-  assert.equal(tll(["context", "packed"]).task.id, "packed");
-  tll(["--session", session.id, "task", "finish", "packed", "--expect", started.task.revision, "--summary", "Packed delivery verified", "--key", "packed-finish"]);
-  assert.deepEqual(tll(["context"]).candidates, []);
-  assert.equal(tll(["context", "packed"]).task.status, "done");
-  assert.deepEqual(tll(["update", "--dry-run"]).changes, []);
+  run("task", "finish", "packed", "--expect", started.task.revision, "--summary", "Packed delivery verified");
+  assert.deepEqual(run("context").candidates, []);
+  const verify = run("context", "packed", "--view", "verify");
+  assert.equal(verify.task.status, "done");
+  assert(!JSON.stringify(verify).includes("PRIVATE_SUMMARY"));
+  assert(!JSON.stringify(verify).includes("S1:"));
+  assert(JSON.stringify(verify).includes("smoke OK"));
+  fs.writeFileSync(path.join(project, "README.md"), "# 验收规则\nRun smoke\n");
+  const ref = run("recall", "验收").results[0].ref;
+  assert(run("read", ref).results[0].content.includes("Run smoke"));
+  assert.equal(run("status").user, "smoke");
+  assert.deepEqual(run("update", "--dry-run").changes, []);
   const manifest = JSON.parse(fs.readFileSync(path.join(installed, "package.json"), "utf8"));
-  assert.equal(manifest.dependencies["@trellis-lite/core"], "0.1.0");
+  assert.equal(manifest.name, "@pinni/cli");
+  assert.equal(manifest.bin.pinni.replace(/^\.\//, ""), "bin/pinni.js");
+  assert.equal(manifest.dependencies["@pinni/core"], "0.1.0");
   console.log(JSON.stringify({ status: "passed", installMode: "prefer-offline", privateCoreOverride: true, sharedFiles, nativeDelegationGuidance: true, customIgnorePreserved: true, packed: packed.map((item) => ({ name: item.name, files: item.files.length })) }, null, 2));
 } finally {
   await fs.promises.rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });

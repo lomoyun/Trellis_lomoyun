@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { beforeEach, afterEach, expect, it } from "vitest";
-import { bindSession, checkpoint, createSession, createTask, hash, json, readTrace, writeAtomic, type Session, type TraceEvent } from "@trellis-lite/core";
+import { bindSession, checkpoint, createSession, createTask, hash, json, readTrace, writeAtomic, type Session, type TraceEvent } from "@pinni/core";
 import { autoCommit, attributeFiles } from "../src/autocommit.js";
 import { git, gitHead, gitIdentity, stagedPaths } from "../src/git.js";
 import { grantPolicy, revokePolicy } from "../src/policy.js";
@@ -12,14 +12,14 @@ let root: string;
 let session: Session;
 let event: TraceEvent;
 beforeEach(() => {
-  root = fs.mkdtempSync(path.join(os.tmpdir(), "tll-commit-"));
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "pinni-commit-"));
   git(root, ["init", "-q"]);
   git(root, ["config", "user.name", "Alice"]);
   git(root, ["config", "user.email", "alice@example.test"]);
   install(root);
   const task = createTask(root, { id: "demo", title: "Task", actor: "Alice" });
   session = bindSession(root, createSession(root, { human: "Alice", platform: "codex" }).id, "demo");
-  git(root, ["add", "--", "AGENTS.md", ".tll"]);
+  git(root, ["add", "--", "AGENTS.md", ".pinni"]);
   git(root, ["commit", "-qm", "fixture"]);
   event = checkpoint(root, "demo", { session, input: { schemaVersion: 1, key: "first", type: "checkpoint", summary: "First checkpoint", expectedRevision: task.revision } });
 });
@@ -38,8 +38,8 @@ it("is off by default and revocation disables commits", () => {
   expect(gitHead(root)).toBe(head);
 });
 
-it("does not inherit pre-TLL auto-commit grants after a directory rename", () => {
-  writeAtomic(root, `.tll/.local/policies/${hash(gitIdentity(root))}.json`, json({ schemaVersion: 1, identity: gitIdentity(root), scope: "task", duration: "repo-user", grantedAt: "before-rename" }));
+it("does not inherit pre-PINNI auto-commit grants after a directory rename", () => {
+  writeAtomic(root, `.pinni/.local/policies/${hash(gitIdentity(root))}.json`, json({ schemaVersion: 1, identity: gitIdentity(root), scope: "task", duration: "repo-user", grantedAt: "before-rename" }));
   expect(autoCommit(root, event, { session }).status).toBe("off");
   expect(stagedPaths(root)).toEqual([]);
 });
@@ -48,8 +48,8 @@ it("commits only this task's records, never unrelated work or local permissions"
   authorize();
   writeAtomic(root, "unrelated.txt", "user work");
   expect(autoCommit(root, event, { session }).status).toBe("committed");
-  expect(git(root, ["show", "--pretty=format:", "--name-only", "HEAD"])).toBe(`.tll/tasks/demo/trace/${session.id}.jsonl`);
-  expect(git(root, ["ls-files", ".tll/.local"])).toBe("");
+  expect(git(root, ["show", "--pretty=format:", "--name-only", "HEAD"])).toBe(`.pinni/tasks/demo/trace/${session.id}.jsonl`);
+  expect(git(root, ["ls-files", ".pinni/.local"])).toBe("");
   expect(git(root, ["status", "--porcelain"])).toContain("unrelated.txt");
 });
 
@@ -91,4 +91,22 @@ it("preserves checkpoint and allows retry after commit-hook failure", () => {
   expect(gitHead(root)).toBe(head);
   git(root, ["config", "--unset", "core.hooksPath"]);
   expect(autoCommit(root, event, { session }).status).toBe("committed");
+});
+
+it("never commits via an inferred session grant and never reuses another task's files", () => {
+  authorize("task");
+  attributeFiles(root, session, ["new.ts"]);
+  writeAtomic(root, "new.ts", "code");
+  expect(autoCommit(root, event, { session, autoResolved: true }).status).toBe("skipped");
+  const task = createTask(root, { id: "second", title: "Second", actor: "Alice" });
+  const next = bindSession(root, session.id, "second");
+  const record = checkpoint(root, "second", { session: next, input: {
+    schemaVersion: 1, type: "verify", summary: "Run", key: "v", expectedRevision: task.revision,
+  } });
+  expect(autoCommit(root, record, { session: next, files: ["new.ts"] }).status).toBe("skipped");
+  expect(stagedPaths(root)).toEqual([]);
+});
+
+it("requires an explicit identity even for a broad local grant", () => {
+  expect(() => grantPolicy(root, { scope: "records", duration: "repo-user", ack: "allow-local-commits" })).toThrow("--session");
 });

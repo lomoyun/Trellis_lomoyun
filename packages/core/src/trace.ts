@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { canonicalJson, entries, hash, json, readText, safeName, withLock } from "./files.js";
+import { canonicalJson, entries, hash, readText, withLock } from "./files.js";
 import { checkpointInput, LiteError, object, requiredText, type CheckpointInput, type JsonObject, type Session, type TraceEvent } from "./model.js";
 import { assertRevision, readTask, revision, taskDirectory, taskFiles } from "./tasks.js";
+import { readSession, resolveTaskSession } from "./sessions.js";
 import { changesFor, transact } from "./transactions.js";
 
 function decodeEvent(value: unknown): TraceEvent {
@@ -31,12 +32,13 @@ export function readTrace(root: string, id: string): TraceEvent[] {
   return result;
 }
 
-export function checkpoint(root: string, id: string, options: { session: Session; input: CheckpointInput; collected?: JsonObject }): TraceEvent {
+export function checkpoint(root: string, id: string, options: { session: Session; input: CheckpointInput; autoResolved?: boolean; collected?: JsonObject }): TraceEvent {
   return withLock(root, "project", () => {
     const input = checkpointInput(options.input);
-    const session = options.session;
-    safeName(session.id);
-    if (session.task !== id) throw new LiteError("SESSION_MISMATCH", "Bind this session to the task first");
+    const session = options.autoResolved
+      ? resolveTaskSession(root, { taskId: id }).session
+      : readSession(root, options.session.id);
+    if (session.id !== options.session.id || session.task !== id) throw new LiteError("SESSION_MISMATCH", "Bind this session to the task first");
     const events = readTrace(root, id);
     const requestHash = hash(canonicalJson({ input, actor: session.actor }));
     const previous = events.find((event) => event.key === input.key);
@@ -59,9 +61,36 @@ export function checkpoint(root: string, id: string, options: { session: Session
 }
 
 export function handoffPath(event: TraceEvent): string {
-  return `.tll/workspace/${hash(event.actor.human).slice(0, 16)}/${event.session}/${event.id}.md`;
+  return `.pinni/workspace/${hash(event.actor.human).slice(0, 16)}/${event.session}/${event.id}.md`;
+}
+
+interface SessionTrace { latestStatus?: TraceEvent; latestEvidence?: TraceEvent; latestHandoff?: TraceEvent }
+
+export function summarizeSessionTrace(events: TraceEvent[]): Map<string, SessionTrace> {
+  const sessions = new Map<string, SessionTrace>();
+  for (const event of events) {
+    const latest = sessions.get(event.session) ?? {};
+    if (event.type === "handoff") latest.latestHandoff = event;
+    else latest.latestStatus = event;
+    if (event.evidence && Object.keys(event.evidence).length) latest.latestEvidence = event;
+    sessions.set(event.session, latest);
+  }
+  return sessions;
 }
 
 export function handoffText(event: TraceEvent): string {
-  return `# Handoff: ${event.task}\n\n${event.summary}\n\nActor: ${event.actor.human}\nPlatform: ${event.actor.platform}\nTask revision: ${event.revision}\nTrace: ${taskDirectory(event.task)}/trace/${event.session}.jsonl#${event.seq}\n\n## Evidence (reported, not independently verified)\n\n\`\`\`json\n${json(event.evidence ?? {})}\`\`\`\n`;
+  const evidence = event.evidence ?? {};
+  const blocks = [
+    ["当前进展", event.summary],
+    ["硬约束与阻塞", evidence.blockers ?? evidence.blocker],
+    ["已改文件", evidence.files],
+    ["报告的验证结果", evidence.checks ?? evidence.verification],
+    ["未验证项", evidence.unverified],
+    ["下一步", evidence.next],
+  ];
+  const content = blocks.map(([title, value]) => {
+    const body = Array.isArray(value) ? value : [value ?? "未记录"];
+    return `## ${title}\n\n${body.map((item) => typeof item === "string" ? item : JSON.stringify(item)).join("\n")}`;
+  });
+  return `# 交接：${event.task}\n\n仅记录客观事实与约束，请结合当前代码独立判断。\n\n${content.join("\n\n")}\n\n版本：${event.revision}\n记录：${taskDirectory(event.task)}/trace/${event.session}.jsonl#${event.seq}\n`;
 }

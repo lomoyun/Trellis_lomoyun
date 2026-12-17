@@ -1,12 +1,13 @@
 import { Command, CommanderError } from "commander";
-import { context, LiteError, readSession } from "@trellis-lite/core";
+import { context, LiteError, readKnowledgeRefs, recallKnowledge, selectedSession, type Session } from "@pinni/core";
 import { adminCommands } from "./admin-commands.js";
 import { checkpointCommand, taskCommands } from "./task-commands.js";
 import { output, runtime, wrap } from "./runtime.js";
 
 export function cli(argv: string[]): void {
-  const program = new Command().name("tll").description("TLL: portable Task / PRD / Plan / Trace").version("0.1.0")
+  const program = new Command().name("pinni").description("Pinni（小图钉）：任务、上下文与验证记录").version("0.1.0")
     .option("--root <directory>", "Project root (default: cwd)").option("--session <uuid>", "Local session UUID")
+    .option("--native-session <id>", "本机宿主会话标识").option("--text", "输出简洁中文文本")
     .option("--actor <human>", "Human identity (default: Git user.name)").option("--platform <id>", "Host platform", "generic")
     .option("--read-only", "Disallow persistence in native plan mode").option("--json", "Versioned JSON output (the default)");
   program.exitOverride();
@@ -14,14 +15,25 @@ export function cli(argv: string[]): void {
   taskCommands(program);
   checkpointCommand(program, "checkpoint");
   checkpointCommand(program, "handoff", "handoff");
-  program.command("context [id]").option("--budget <bytes>").option("--spec <paths...>").action((id: string | undefined, options) => wrap(() => {
+  program.command("recall <query>").option("--scope <scope>", "all | spec | docs").option("--limit <n>", "结果数", Number)
+    .option("--max-chars <n>", "正文总字符数", Number).action((query: string, options) =>
+      wrap(program, () => recallKnowledge(runtime(program).root, query, options)));
+  program.command("read <refs...>").option("--max-chars <n>", "正文总字符数", Number)
+    .action((refs: string[], options) => wrap(program, () => readKnowledgeRefs(runtime(program).root, refs, options)));
+  program.command("context [id]").option("--view <view>", "execute | verify | full").option("--budget <bytes>").option("--spec <paths...>").action((id: string | undefined, options) => wrap(program, () => {
     const env = runtime(program);
-    return context(env.root, { id, session: env.session && !id ? readSession(env.root, env.session) : undefined, budget: options.budget === undefined ? undefined : Number(options.budget), specs: options.spec });
+    let session: Session | undefined;
+    try { session = selectedSession(env.root, { ...env, explicitSession: env.session }); }
+    catch (error) {
+      // 独立指定任务时，不要求旧机器的本地会话仍然存在。
+      if (!id || !(error instanceof LiteError) || error.code !== "SESSION_NOT_FOUND") throw error;
+    }
+    return context(env.root, { id, session, view: options.view, budget: options.budget === undefined ? undefined : Number(options.budget), specs: options.spec });
   }));
   try { program.parse(argv); }
   catch (error) {
     if (error instanceof CommanderError && error.exitCode === 0) return;
-    output({ schemaVersion: 1, error: { code: error instanceof LiteError ? error.code : "COMMAND_FAILED", message: error instanceof Error ? error.message : String(error) } });
+    output({ schemaVersion: 1, error: { code: error instanceof LiteError ? error.code : "COMMAND_FAILED", message: error instanceof Error ? error.message : String(error), ...(error instanceof LiteError ? error.details : {}) } }, program.opts().text);
     process.exitCode = 1;
   }
 }

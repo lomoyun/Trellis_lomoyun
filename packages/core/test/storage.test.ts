@@ -2,10 +2,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { bindSession, checkpoint, context, createSession, createTask, expandTask, hash, readTask, readText, readTrace, recover, updateTask, writeAtomic, type CheckpointInput } from "../src/index.js";
+import { listSessions, resolveTaskSession, startTaskSession, bindSession, checkpoint, context, createSession, createTask, expandTask, hash, readTask, readText, readTrace, recover, updateTask, writeAtomic, type CheckpointInput } from "../src/index.js";
 
 let root: string;
-beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "tll-core-")); });
+beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "pinni-core-")); });
 afterEach(() => { vi.restoreAllMocks(); fs.rmSync(root, { recursive: true, force: true }); });
 
 describe("task storage", () => {
@@ -21,7 +21,7 @@ describe("task storage", () => {
   it("rejects stale writes and preserves manual edits", () => {
     const task = createTask(root, { title: "A", actor: "alice" });
     writeAtomic(root, `${task.directory}/task.md`, Object.values(task.files)[0] + "\nmanual\n");
-    expect(() => updateTask(root, task.meta.id, { expectedRevision: task.revision, plan: "overwrite" })).toThrow("Task changed");
+    expect(() => updateTask(root, task.meta.id, { expectedRevision: task.revision, plan: "overwrite" })).toThrow("任务已更新");
     expect(readTask(root, task.meta.id).plan).toContain("manual");
   });
   it("expands explicitly without losing attachments or trace identity", () => {
@@ -97,7 +97,7 @@ describe("recovery", () => {
     });
     expect(() => expandTask(root, task.meta.id, task.revision)).toThrow("simulated crash");
     vi.restoreAllMocks();
-    const directory = path.join(root, ".tll/.local/transactions");
+    const directory = path.join(root, ".pinni/.local/transactions");
     const pending = fs.readdirSync(directory).map((name) => JSON.parse(fs.readFileSync(path.join(directory, name), "utf8"))).find((tx) => tx.state === "pending");
     expect(pending).toBeDefined();
     recover(root, pending.id);
@@ -106,4 +106,31 @@ describe("recovery", () => {
     expect(() => recover(root, pending.id, true)).toThrow("Changed since planning");
     expect(readText(root, `${task.directory}/plan.md`)).toBe("later edit");
   });
+});
+
+it("reads the old separator and writes the new separator only on an update", () => {
+  const task = createTask(root, { id: "old", title: "Old", actor: "alice", plan: "SECRET" });
+  const key = `${task.directory}/task.md`;
+  writeAtomic(root, key, task.files[key].replace("pinni:plan", "tll:plan"));
+  const previous = readTask(root, "old");
+  expect(previous.plan).toBe("SECRET");
+  expect(JSON.stringify(context(root, { id: "old", view: "verify" }))).not.toContain("SECRET");
+  const updated = updateTask(root, "old", { expectedRevision: previous.revision, prd: "new" });
+  expect(updated.files[key]).toContain("<!-- pinni:plan -->");
+});
+
+it("only infers sessions of the requested task, after explicit and native identities", () => {
+  const actor = { human: "a", platform: "codex" };
+  const task = createTask(root, { id: "one", actor: "a", title: "one" });
+  expect(() => startTaskSession(root, "one", { actor, expectedRevision: "stale" })).toThrow();
+  expect(listSessions(root)).toHaveLength(0);
+  const first = startTaskSession(root, "one", { actor, expectedRevision: task.revision, nativeId: "window" });
+  expect(resolveTaskSession(root, { taskId: "one" })).toMatchObject({ autoResolved: true, session: first.session });
+  expect(() => resolveTaskSession(root, { taskId: "other" })).toThrow(/task start other/);
+  const second = startTaskSession(root, "one", { actor, expectedRevision: first.task.revision });
+  expect(second.session.id).not.toBe(first.session.id);
+  expect(() => resolveTaskSession(root, { taskId: "one" })).toThrow(first.session.id);
+  const mapping = { taskId: "one", nativeId: "window", platform: "codex" };
+  expect(resolveTaskSession(root, mapping)).toEqual({ session: first.session, autoResolved: false });
+  expect(resolveTaskSession(root, { ...mapping, explicitSession: second.session.id }).session).toEqual(second.session);
 });
