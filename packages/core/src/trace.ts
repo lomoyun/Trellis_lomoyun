@@ -108,6 +108,7 @@ export function reportedEvidence(evidence: JsonObject): JsonObject {
   return {
     files: textItems(evidence.files, evidence.changed),
     blockers: textItems(evidence.blockers, evidence.blocker),
+    tried: textItems(evidence.tried),
     unverified: textItems(evidence.unverified, commands, evidence.unfinished, evidence.limitations, evidence.limits),
     next: textItems(evidence.next),
     reportedOnly: true, reportedChecks,
@@ -116,17 +117,18 @@ export function reportedEvidence(evidence: JsonObject): JsonObject {
 
 export function handoffText(event: TraceEvent): string {
   const evidence = reportedEvidence(event.evidence ?? {});
-  const blocks = [
+  const blocks: [string, unknown][] = [
     ["当前进展", event.summary],
     ["硬约束与阻塞", evidence.blockers],
     ["已改文件", evidence.files],
+    ...(evidence.tried ? [["已尝试与实测结果", evidence.tried] as [string, unknown]] : []),
     ["报告的验证结果", evidence.reportedChecks],
     ["未验证项", evidence.unverified],
-    ["下一步", evidence.next],
+    ["前任建议下一步（非硬约束）", evidence.next],
   ];
   const content = blocks.map(([title, value]) => {
     const body = Array.isArray(value) ? value : [value ?? "未记录"];
     return `## ${title}\n\n${body.map((item) => typeof item === "string" ? item : JSON.stringify(item)).join("\n") || "未记录"}`;
   });
-  return `# 交接：${event.task}\n\n仅记录客观事实与约束，请结合当前代码独立判断。\n\n${content.join("\n\n")}\n\n版本：${event.revision}\n记录：${taskDirectory(event.task)}/trace/${event.session}.jsonl#${event.seq}\n`;
+  return `# 交接：${event.task}\n\n仅传递客观事实、实测结果与硬约束；未获用户锁定的前任思路仅供参考，请结合当前代码独立判断。\n\n${content.join("\n\n")}\n\n版本：${event.revision}\n记录：${taskDirectory(event.task)}/trace/${event.session}.jsonl#${event.seq}\n`;
 }

@@ -16,7 +16,7 @@ effective result from file contents. Platform guidance points to AGENTS.md.
 Hooks are opt-in and read-only. CLI JSON uses `schemaVersion: 1` and errors
 carry `error.code` and `error.message`. Hook payloads keep the host's envelope.
 Use `--text` for Chinese terminal output. Each occurrence of `--check`,
-`--unverified`, `--blocker`, `--next`, `--changed`, `--files` or `--spec`
+`--tried`, `--unverified`, `--blocker`, `--next`, `--changed`, `--files` or `--spec`
 consumes one value. Repeat the flag to supply more, e.g.
 `pinni context --spec .pinni/spec/a.md --spec .pinni/spec/b.md login`.
 
@@ -99,7 +99,8 @@ on the binding; the environment override is temporary.
 using file mtime for old records without it. Diagnostic reads report corrupt
 records in `warnings`. Session inference and commit attribution use strict
 reads: skipping a broken binding could make an ambiguous identity appear unique.
-Status reports initialized, platforms, hooks, hasSpecIndex, localIgnored,
+Status reports initialized, platforms, hooks, hasSpecIndex, specCount
+(count of non-index Markdown files under `.pinni/spec/`, skipping symlinks), localIgnored,
 templateUpdatesNeeded (count of planned changes, null if not available), active
 tasks, user, policy, locks, lockDetails (read-only PID/timestamp/liveness probe;
 `EPERM` is treated as alive and locks are never stolen or deleted), and pending
@@ -115,11 +116,15 @@ authorized Git operations; .pinni/.local stays on this device.
 Selection: explicit ID, then local session binding, otherwise active candidates only
 (draft/doing/blocked). Closed tasks remain accessible by explicit ID or task list.
 Read paths never create local state. Default budget is 16 KiB of compact JSON;
-the shared YAML contextBudget or explicit --budget can change it. Under pressure,
-reserve all references, then pack complete content by priority: PRD, other task files, project,
-explicit specs, the optional spec/index.md, trace summaries. Skip oversized content without evicting later small
-items. The index warns above 1200 bytes. Other specs require explicit paths; task attachments and other tasks'
-bodies are not auto-loaded. Oversized documents are omitted in full with path/hash,
+the shared YAML contextBudget or explicit --budget can change it. Under pressure, reserve all references, then pack complete content by priority:
+PRD, other task files, `.pinni/project.md`, explicit or PRD-referenced full
+`.pinni/spec/*.md` files, high-confidence auto-matched spec sections
+(`.pinni/spec/<path>:start-end#hash`, up to 2 docs), the auto-generated 1-line
+`.pinni/spec` catalog of remaining active specs (and optional `spec/index.md`),
+then trace summaries. Skip oversized content without evicting later small items.
+No `spec/index.md` is required; auto-selection runs only when a task is selected
+and excludes `superseded` documents. If `spec/index.md` exists, it warns above
+1200 bytes. Task attachments and other tasks' bodies are not auto-loaded. Oversized documents are omitted in full with path/hash,
 not silently truncated through acceptance criteria. References alone may exceed a
 tiny budget, in which case the command reports an error. JSON escaping and UTF-8
 bytes count toward the budget; it is not a token count or a limit on the hook preamble.
@@ -135,12 +140,13 @@ and binding, not historical events. Context and hooks use the following projecti
 
 - **execute**: metadata, PRD and Plan. Per session, select the latest non-handoff
   event, latest nonempty non-handoff evidence and latest handoff, deduplicated by
-  event. Include narratives, human name, reportedChecks, files, blockers,
-  unverified and next where available. Omit platform and agent.
+  event. Include narratives, human name, reportedChecks, files, blockers, tried
+  (objective attempted approaches and measured outcomes), unverified and next
+  (non-binding advice from predecessor) where available. Omit platform and agent.
 - **verify**: metadata and PRD, without Plan or raw Quick files. Exclude handoffs
   before selecting status and evidence, including when a handoff was the only
   event. Trace hints are limited to revision, collected.baseCommit, reportedOnly,
-  files, blockers and unverified. Omit narratives, actors, next, reportedChecks
+  files, blockers and unverified. Omit narratives, actors, tried, next, reportedChecks
   and arbitrary evidence fields. A bare done event does not hide prior evidence.
   In CLI `context <id> --view verify`, when inside a Git repository with a valid
   base commit (from `--base` or trace `collected.baseCommit`) and `--no-git-diff`

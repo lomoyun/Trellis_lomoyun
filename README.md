@@ -21,7 +21,7 @@ node packages/cli/bin/pinni.js --root E:/your/project status --text
 
 想自己维护根忽略规则时，运行 `pinni init --no-root-gitignore` 或 `pinni update --no-root-gitignore`。选择会保存，现有内容不会删除。要恢复管理，运行 `pinni update --root-gitignore`。`.pinni/.gitignore` 仍保留自定义规则并补齐 `/.local/`。
 
-`pinni status --text` 显示初始化、平台与 Hook、规范索引、模板更新、活动任务和本地会话，并用 Git 核验实际忽略结果。遇到损坏的会话、事务或模板清单时，按提示检查对应文件；诊断能继续不代表可以安全写入。先检查 `pinni update --dry-run` 的变更和冲突，再更新模板。
+`pinni status --text` 显示初始化、平台与 Hook、项目知识篇数、模板更新、活动任务和本地会话，并用 Git 核验实际忽略结果。遇到损坏的会话、事务或模板清单时，按提示检查对应文件；诊断能继续不代表可以安全写入。先检查 `pinni update --dry-run` 的变更和冲突，再更新模板。
 
 首次不传 `-u` 时读取目标项目的 `git config user.name`；未配置则提示指定用户。
 姓名保存在 `.pinni/.local/user.json`，由 Git 忽略，不修改 Git 配置。重复 `init`
@@ -66,7 +66,7 @@ pinni task archive login
 
 会话列表按最近更新排序。启动和记录结果的 `sessionSource` 区分新建（`new`）、显式指定（`explicit`）、宿主映射（`native`）和任务自动续用（`task-bound`）。仅最后一种的 `autoResolved` 为真。指定了未绑定的宿主窗口时，先在该窗口启动任务。
 
-`--check`、`--changed`、`--unverified`、`--blocker`、`--next`、`--files`、`--spec` 每次只接收一个值，多项重复写参数名。任务 ID 可以放最后。也可用 `--input <file>` 传完整 JSON，不混用记录字段。`--changed` 只描述改动，不能代替授权文件列表 `--files`。`done` 和 `handoff` 必须使用对应专用命令。
+`--check`、`--tried`、`--changed`、`--unverified`、`--blocker`、`--next`、`--files`、`--spec` 每次只接收一个值，多项重复写参数名。`--tried` 用于记录已尝试方案与实测结果（客观事实），`--next` 在交接中仅标注为「前任建议下一步（非硬约束）」，避免新 Agent 被前任思维惯性带偏。任务 ID 可以放最后。也可用 `--input <file>` 传完整 JSON，不混用记录字段。`--changed` 只描述改动，不能代替授权文件列表 `--files`。`done` 和 `handoff` 必须使用对应专用命令。
 
 复用 show/update/start 等成功命令返回的 revision；只有所需版本不可用时才补读 show。
 update、expand 和 checkpoint 保留并发检查；冲突或已知并发修改时刷新、协调，不盲目重试。
@@ -81,14 +81,19 @@ JSON 输入文件路径相对命令当前目录；--root 指定项目，不改�
 例如扁管选型、翅片选型、冷媒选择可分别建任务，通过 References 关联，不复制历史。
 任务完成后新增需求另建任务，已有记录不自动拆分或搬动。
 
+Pinni 只管理三类共享记忆，不干预模型的思考方式：
+- **项目记忆**（`.pinni/project.md`、`.pinni/spec/*.md`）：长期有效的项目决策、业务知识与硬约束；无需维护 `index.md`。
+- **任务记忆**（`.pinni/tasks/<id>/task.md`）：当前交付目标、范围、验收标准与计划。
+- **历史事实记忆**（`.pinni/tasks/<id>/trace/*.jsonl`）：已改文件、已尝试与实测结果、验证证据与交接记录。
+
 ```text
 .pinni/
   config.yaml
-  project.md
+  project.md                 # 项目背景、验证命令与全局约束
   tasks/<id>/
     task.md                  # quick: 元数据 + PRD + Plan
     trace/<session>.jsonl     # 每会话一个文件
-  spec/                      # 可选项目知识
+  spec/                      # 零索引项目知识（context 按任务自动装配）
   workspace/<actor>/<session>/  # handoff
   .local/                    # Git 忽略：会话、授权、恢复日志
 ```
@@ -136,9 +141,11 @@ checkpoint 只记录结果，不执行检查或独立核验 evidence；finish �
 
 | 视图 | 可见内容 |
 | --- | --- |
-| `execute`（默认） | 任务与 Plan、各会话最近状态、证据摘要、交接、阻塞与下一步；事件身份只显示人员。 |
-| `verify` | 任务元数据、验收正文、版本、基线提交、改动文件、阻塞、未验证项、证据引用，以及 CLI 现场从基线采集的真实 Git 改动摘要（可用 `--base <commit>` 指定基线或 `--no-git-diff` 关闭）。排除 Plan、交接、前任叙述、事件身份、下一步和自报检查。 |
+| `execute`（默认） | 任务与 Plan、相关项目知识与目录、各会话最近状态、证据摘要、已尝试实测（`--tried`）、交接、阻塞与前任建议下一步（非硬约束）；事件身份只显示人员。 |
+| `verify` | 任务元数据、验收正文、相关项目知识与目录、版本、基线提交、改动文件、阻塞、未验证项、证据引用，以及 CLI 现场从基线采集的真实 Git 改动摘要（可用 `--base <commit>` 指定基线或 `--no-git-diff` 关闭）。排除 Plan、交接、前任叙述、事件身份、已尝试思路、下一步和自报检查。 |
 | `full` | 任务全文、逐条事件、平台和 Agent 身份、申报检查与原始证据。完整快照或超预算内容按 `文件.jsonl#序号` 查阅。 |
+
+选定任务执行 `pinni context <id>` 时，Pinni 自动完成零索引知识装配：PRD 正文中直接点名的 `.pinni/spec/*.md` 全文带入；其余有效知识按任务标题、正文与改动文件自动匹配高置信度章节（最多 2 篇）；未展开的其余有效知识压缩为每篇 1 行的 `.pinni/spec` 目录，供按需 `pinni read` 或 `context --spec` 查阅；已标记 `superseded` 的旧文档自动排除。
 
 - 用 `pinni task start login --expect <revision> --view verify --platform codex --native-session <id>` 新建并绑定验收窗口。已完成的任务用只读 `context` 即可，不要重新启动。
 - 也可用 `pinni session new --platform codex --native-session <id> --view verify` 先建验收窗口，再用返回的 UUID 启动任务。显式 `--view` 优先于 `PINNI_CONTEXT_VIEW`、会话视图和默认值。未映射的只读 Hook 不猜任务。
@@ -233,7 +240,7 @@ pnpm smoke:pack
 配套 core tar 包或自己的私有 registry；pnpm smoke:pack 验证了这条安装路径。
 context 默认只列 draft/doing/blocked 候选；task list 和显式 ID 仍可读取已结束任务。
 context 默认预算 16 KiB（紧凑 JSON 的 UTF-8 字节，不是 token 数）；超限时优先装入
-任务和验收正文、项目说明、显式 specs、按需创建的 .pinni/spec/index.md（超过 1200 字节提示）、事件摘要。大文档放不下时保留完整引用与版本，
+任务和验收正文、项目说明、显式或 PRD 关联 specs、自动匹配的知识章节、其余有效知识的 1 行目录（及兼容的 .pinni/spec/index.md）、事件摘要。大文档放不下时保留完整引用与版本，
 继续尝试装入其他小项，不静默截断验收条件。
 PRD + Plan 超过 8 KiB 时提醒检查交付边界和外置细节，不拒绝保存或自动拆任务。
 选定任务的完整目标、范围、验收与 Plan 仍需在实施前读完；不能把省略视为不存在。

@@ -71,6 +71,17 @@ function inspectLocks(root: string, local: string): { locks: string[]; lockDetai
   return { locks: names, lockDetails };
 }
 
+function countSpecs(root: string, dir = ".pinni/spec"): number {
+  let count = 0;
+  for (const entry of entries(root, dir)) {
+    if (entry.isSymbolicLink()) continue;
+    const key = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) count += countSpecs(root, key);
+    else if (entry.isFile() && /\.md$/i.test(entry.name) && key !== ".pinni/spec/index.md") count++;
+  }
+  return count;
+}
+
 function projectStatus(root: string): JsonObject {
   const local = ".pinni/.local";
   const { tasks, warnings } = listTasks(root);
@@ -105,6 +116,7 @@ function projectStatus(root: string): JsonObject {
   return {
     initialized, platforms: manifest?.platforms ?? null, hooks: manifest?.hooks ?? null,
     hasSpecIndex: inspect("规范索引", () => readText(root, ".pinni/spec/index.md") !== null),
+    specCount: inspect("项目知识", () => countSpecs(root)),
     templateUpdatesNeeded: plan?.changes.length ?? null,
     user: inspect("登记用户", () => readLocalUser(root)) ?? null, sessions: listSessions(root, warnings), localIgnored,
     activeTasks: tasks.map((task) => task.meta).filter((meta) => !["done", "cancelled"].includes(meta.status)),

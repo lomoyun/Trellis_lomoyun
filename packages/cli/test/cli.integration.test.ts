@@ -345,3 +345,38 @@ it("supports --brief alias, compact receipts without echoing documents, SESSION_
   expect(finish.data).toMatchObject({ git: { status: "skipped", reason: expect.stringContaining("ownership") } });
   expect(git(root, ["ls-files", "--", "old.ts"])).toBe("");
 }, 45_000);
+
+it("supports fact-only handoff with --tried, non-binding next, blind verify hiding and status specCount", () => {
+  run(["init"]);
+  expect(run(["status"]).data.specCount).toBe(0);
+  writeAtomic(root, ".pinni/spec/alpha.md", "# Alpha 规则\n正文\n");
+  writeAtomic(root, ".pinni/spec/nested/beta.md", "# Beta 规则\n正文\n");
+  writeAtomic(root, ".pinni/spec/index.md", "# 索引\n");
+  expect(run(["status"]).data.specCount).toBe(2);
+  expect(run(["status", "--text"]).output).toContain("项目知识：2 篇");
+
+  const started = run(["task", "new", "性能优化", "--id", "perf", "--start", "--brief", "## 验收标准\n- 响应耗时 <= 2s\n"]);
+  expect(started.status).toBe(0);
+  const rev = String((started.data.task as { revision: string }).revision);
+  const handed = run([
+    "handoff", "perf", "--expect", rev,
+    "--summary", "当前耗时 8s，目标 2s",
+    "--tried", "缓存方案：耗时从 8s 降至 7.5s，未达 2s 目标",
+    "--next", "尝试预计算索引",
+    "--text",
+  ]);
+  expect(handed.status).toBe(0);
+  expect(handed.output).toContain("仅传递客观事实、实测结果与硬约束");
+  expect(handed.output).toContain("## 已尝试与实测结果");
+  expect(handed.output).toContain("缓存方案：耗时从 8s 降至 7.5s，未达 2s 目标");
+  expect(handed.output).toContain("## 前任建议下一步（非硬约束）");
+  expect(handed.output).toContain("尝试预计算索引");
+
+  const execText = run(["context", "perf", "--text"]).output;
+  expect(execText).toContain("已尝试：缓存方案：耗时从 8s 降至 7.5s，未达 2s 目标");
+  expect(execText).toContain("前任建议下一步：尝试预计算索引");
+
+  const verifyOut = run(["context", "perf", "--view", "verify"]).output;
+  expect(verifyOut).not.toContain("缓存方案");
+  expect(verifyOut).not.toContain("尝试预计算索引");
+}, 30_000);

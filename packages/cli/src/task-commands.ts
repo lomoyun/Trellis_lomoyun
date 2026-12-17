@@ -103,9 +103,10 @@ export function checkpointCommand(parent: Command, name: string, type?: EventTyp
     .option("--input <file>", "包含稳定重试键的 JSON 记录")
     .option("--summary <text>").option("--key <key>").option("--expect <revision>")
     .option("--check <check>", "已运行的检查与结果，可重复", collect)
+    .option("--tried <fact>", "已尝试方案与实测结果（客观事实），可重复", collect)
     .option("--unverified <item>", "未验证项，可重复", collect)
     .option("--blocker <item>", "硬约束与阻塞，可重复", collect)
-    .option("--next <item>", "下一步，可重复", collect)
+    .option("--next <item>", "前任建议下一步（非硬约束），可重复", collect)
     .option("--changed <path>", "仅记录改动，不授予提交权限，可重复", collect)
     .option("--files <path>", "有授权时选择启动阶段已声明的提交文件，可重复", collect);
   if (!type) command.option("--type <type>", "checkpoint | verify | decision | milestone | block | native-goal");
@@ -113,7 +114,7 @@ export function checkpointCommand(parent: Command, name: string, type?: EventTyp
     const env = runtime(parent);
     writable(env);
     const evidence: JsonObject = {};
-    for (const [flag, key] of Object.entries({ check: "checks", unverified: "unverified", blocker: "blockers", next: "next", changed: "files" })) {
+    for (const [flag, key] of Object.entries({ check: "checks", tried: "tried", unverified: "unverified", blocker: "blockers", next: "next", changed: "files" })) {
       if (options[flag]) evidence[key] = options[flag];
     }
     const hasEvidence = Object.keys(evidence).length > 0;

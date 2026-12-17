@@ -21,6 +21,37 @@ interface Lineage { superseded: boolean; next?: string }
 interface Stale { ref: string; stale: true; reason: "missing" | "out_of_range" | "modified" }
 type ReadItem = (Stale | (Omit<Section, "heading"> & { ref: string; stale: false; truncated: boolean })) &
   { superseded?: true; superseded_by?: string };
+/** @internal */
+export interface ProjectSpecSelection {
+  matched: { docPath: string; ref: string; revision: string; content: string }[];
+  catalog?: { path: ".pinni/spec"; revision: string; content: string };
+  warnings: string[];
+}
+
+const AUTO_STOP = new Set([
+  "the", "and", "for", "with", "from", "that", "this", "are", "not", "but", "can", "will", "all", "any",
+  "has", "have", "was", "were", "into", "only", "when", "what", "where", "which", "while", "about", "after",
+  "before", "should", "must", "may", "use", "using", "used", "make", "add", "fix", "update", "remove",
+  "delete", "change", "check", "test", "tests", "testing", "verify", "plan", "task", "goal", "scope",
+  "acceptance", "references", "reference", "status", "summary", "note", "notes", "todo", "done", "true",
+  "false", "null", "undefined", "src", "lib", "dist", "index", "main", "app", "spec", "docs", "doc",
+  "pinni", "file", "files", "code", "data", "config", "default", "error", "info", "warn", "type", "name",
+  "path", "text", "json", "yaml", "markdown", "md", "ts", "js", "mjs", "cjs", "tsx", "jsx",
+]);
+
+const AUTO_STOP_CJK = new Set([
+  "目标", "范围", "硬约束", "约束", "验收", "验收标准", "标准", "参考", "参考资料", "任务", "计划", "步骤",
+  "实现", "修改", "新增", "删除", "更新", "优化", "修复", "重构", "检查", "测试", "验证", "文档", "说明",
+  "配置", "设置", "默认", "支持", "处理", "问题", "功能", "模块", "文件", "代码", "结果", "状态", "内容",
+  "信息", "记录", "方式", "要求", "条件", "情况", "需要", "必须", "不要", "不能", "禁止", "可以", "已经",
+  "当前", "通过", "完成", "继续", "确认", "项目", "开发", "系统", "服务", "接口", "数据", "使用", "提供",
+  "保持", "保证", "确保", "避免", "相关", "其他", "以及", "或者", "如果", "时候", "一个", "每个", "所有",
+  "全部", "部分", "进行", "执行", "运行", "输出", "输入", "返回", "调用", "流程", "通用",
+]);
+
+const AUTO_STOP_CJK_RE = new RegExp([...AUTO_STOP_CJK].sort((a, b) => b.length - a.length).join("|"), "g");
+const SCAFFOLD_HEADING = /^ {0,3}#{1,6}\s+(?:目标|范围(?:（[^）]*）)?|硬约束|验收(?:标准)?|参考资料|References|Acceptance|Goal|Scope|Plan)\s*$/gim;
+const SPEC_LINK_RE = /\.pinni\/spec\/[a-zA-Z0-9._/-]+\.md\b/g;
 
 function positive(value: number, label: string): number {
   if (!Number.isSafeInteger(value) || value < 1) throw new LiteError("INVALID_ARGUMENT", `${label} 必须是正整数`);
@@ -357,4 +388,144 @@ export function readKnowledgeRefs(root: string, refs: string[], options: Pick<Op
     return { ref, path: key, start, end, stale: false, ...info, ...slice };
   });
   return { schemaVersion: 1, results, warnings };
+}
+
+function autoSpecTerms(queryText: string): Term[] {
+  const cleaned = queryText.replace(SCAFFOLD_HEADING, "").replace(SPEC_LINK_RE, "").trim().toLowerCase();
+  if (!cleaned) return [];
+  const terms = new Map<string, number>();
+  const words = cleaned.match(/[a-z0-9_]+(?:[./-][a-z0-9_]+)*|[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu) ?? [];
+  for (const word of words) {
+    if (/^[a-z0-9_]/.test(word)) {
+      const parts = word.split(/[._/-]/).filter((part) => part.length > 2 && !AUTO_STOP.has(part));
+      for (const part of parts) {
+        if (!terms.has(part)) terms.set(part, /\d/.test(part) ? 4 : 2);
+      }
+      if (word.length > 2 && !AUTO_STOP.has(word)) {
+        const isCompound = /[._/-]/.test(word);
+        if (!isCompound || parts.length > 0) {
+          terms.set(word, /\d/.test(word) ? 6 : isCompound ? 4 : 3);
+        }
+      }
+    } else {
+      for (const piece of word.split(AUTO_STOP_CJK_RE)) {
+        const chars = [...piece];
+        if (chars.length < 2) continue;
+        for (let i = 1; i < chars.length; i++) {
+          const pair = chars[i - 1] + chars[i];
+          if (!AUTO_STOP_CJK.has(pair) && !terms.has(pair)) terms.set(pair, 1);
+        }
+        if (!AUTO_STOP_CJK.has(piece)) terms.set(piece, Math.max(terms.get(piece) ?? 0, 6));
+      }
+    }
+  }
+  return [...terms].map(([word, weight]) => {
+    const literal = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const left = /^[a-z0-9]/.test(word) ? "(?<![a-z0-9])" : "";
+    const right = /[a-z0-9]$/.test(word) ? "(?![a-z0-9])" : "";
+    return { pattern: new RegExp(left + literal + right, "iu"), weight };
+  });
+}
+
+function scoreAuto(section: Section, terms: Term[]): Candidate | undefined {
+  let total = 0;
+  let top = 0;
+  let term = "";
+  let offset = 0;
+  for (const { pattern, weight } of terms) {
+    const match = pattern.exec(section.content);
+    if (!match) continue;
+    const points = pattern.test(section.heading) ? weight * 2 : weight;
+    total += points;
+    if (points > top || (points === top && match[0].length > term.length)) {
+      top = points;
+      term = match[0];
+      offset = match.index;
+    }
+  }
+  if ((top >= 6 && total >= 6) || total >= 8) {
+    return { ...section, score: total, superseded: false, offset, term };
+  }
+  return undefined;
+}
+
+function docTitle(lines: string[], key: string): string {
+  for (const i of unfenced(lines)) {
+    const heading = /^ {0,3}#{1,6}\s+(.+)/.exec(lines[i]);
+    if (heading) return heading[1].trim();
+  }
+  return path.posix.basename(key, ".md");
+}
+
+function contentSections(key: string, lines: string[]): Section[] {
+  const raw = [...sections(key, lines)];
+  const merged: Section[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const current = raw[i];
+    const headingOnly = current.heading !== "" && current.content.split("\n").every((line) => !line.trim() || /^ {0,3}#{1,6}\s+/.test(line));
+    if (headingOnly && i + 1 < raw.length) {
+      const next = raw[i + 1];
+      raw[i + 1] = {
+        path: key,
+        heading: `${current.heading} ${next.heading}`.trim(),
+        start: current.start,
+        end: next.end,
+        content: lines.slice(current.start - 1, next.end).join("\n"),
+      };
+      continue;
+    }
+    merged.push(current);
+  }
+  return merged;
+}
+
+/** @internal 按任务内容自动匹配高置信度项目知识，其余有效知识生成 1 行目录。 */
+export function selectProjectSpecs(root: string, options: { queryText: string; excludePaths: Set<string> }): ProjectSpecSelection {
+  const warnings: string[] = [];
+  const terms = autoSpecTerms(options.queryText);
+  const active: { key: string; title: string; revision: string; best?: Candidate }[] = [];
+  let scanned = 0;
+
+  for (const key of walk(root, ".pinni/spec", /\.md$/i, warnings)) {
+    if (key === ".pinni/spec/index.md" || options.excludePaths.has(key)) continue;
+    if (scanned === MAX_FILES) {
+      warnings.push(`项目知识扫描已达 ${MAX_FILES} 篇上限`);
+      break;
+    }
+    scanned++;
+    const source = scan(key, warnings, () => {
+      const doc = load(root, key);
+      if (!doc) throw new LiteError("MISSING_DOCUMENT", "文档不存在");
+      return { doc, link: lineage(key, doc.lines, warnings) };
+    });
+    if (!source || source.link.superseded) continue;
+    let best: Candidate | undefined;
+    if (terms.length) {
+      for (const section of contentSections(key, source.doc.lines)) {
+        const hit = scoreAuto(section, terms);
+        if (hit && (!best || hit.score > best.score)) best = hit;
+      }
+    }
+    active.push({ key, title: docTitle(source.doc.lines, key), revision: hash(source.doc.text), best });
+  }
+
+  const matchedDocs = active
+    .filter((doc): doc is { key: string; title: string; revision: string; best: Candidate } => doc.best !== undefined)
+    .sort((a, b) => b.best.score - a.best.score || a.key.localeCompare(b.key))
+    .slice(0, 2);
+  const picked = new Set(matchedDocs.map((doc) => doc.key));
+  const matched = matchedDocs.map((doc) => {
+    const hit = summarize(doc.best, 1200);
+    return { docPath: doc.key, ref: hit.ref, revision: doc.revision, content: hit.content };
+  });
+
+  const remaining = active.filter((doc) => !picked.has(doc.key)).sort((a, b) => a.key.localeCompare(b.key));
+  const catalogContent = remaining.length
+    ? `# 项目其他可用知识（按需用 pinni read 或 context --spec 查看）\n${remaining.map((doc) => `- ${doc.key}：${doc.title}`).join("\n")}\n`
+    : undefined;
+  const catalog = catalogContent === undefined
+    ? undefined
+    : { path: ".pinni/spec" as const, revision: hash(catalogContent), content: catalogContent };
+
+  return { matched, catalog, warnings };
 }

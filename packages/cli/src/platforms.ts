@@ -8,20 +8,22 @@ export const ENTRY = `# Pinni 协作约定
 默认用简明中文，跟随用户语言。先说结果，再说依据和下一步。
 
 ## 什么时候不用 Pinni
-问答、排查、审阅、讨论、单独验证或已授权的 Git 操作，以及可一次改完并验证的低风险小修，直接做。只读或计划阶段不写状态、不动 Git，用 --read-only。长期规范写入 .pinni/spec/ 并维护 index.md。
+问答、排查、审阅、讨论、单独验证、已授权 Git 操作及低风险小修，直接做。只读或计划阶段不写状态、不动 Git，用 --read-only。
+不要求开发前通读规范、开发后总结或维护索引；仅决策或业务约束变化时写入 .pinni/spec/。
 
 ## 什么时候建 Task
 独立交付、跨模块或重要契约变更、接力或独立验收时建任务。仅复用范围和验收一致的未结束任务。普通任务两次调用：
 1. pinni task new "标题" --id <id> --start --brief "目标、范围、验收标准"
-2. 实施并验证后，pinni task finish <id> --expect <task.revision> --summary "结果" --check "实跑检查及结果" --changed <路径> --text
+2. 验证后 pinni task finish <id> --expect <task.revision> --summary "结果" --check "实跑检查" --changed <路径> --text
 
-预审计划、指定视图或声明代码归属时分步 new → start。复用已有上下文、创建或更新返回的 revision 和仍有效的验证证据；手改文档或冲突后用 task show 核对。列表用 pinni task list --text。
-主 Agent 按风险验证，不默认专审、全测或派发。随改随清本次冗余，不扩大重构。
+预审计划、指定视图或声明归属时分步 new → start。复用已有上下文、revision 与有效证据；冲突后用 task show 核对。列表用 pinni task list --text。
+主 Agent 自主判断方案与验证，不强制分阶段、专审或派发。随改随清冗余，不扩大重构。
 
 ## 中立接力
-用 pinni context <id> 接手；独立验收加 --view verify，对照验收标准与实际 diff。只记目标、约束、改动、实测结果、阻塞和待办，不写私密思考、原始聊天、个人偏好或密钥。
-复杂协作按需看 pinni guide collaboration --text。子 Agent 禁改 .pinni/、禁止提交推送、禁止递归派发。
-保留用户修改，仅按授权提交，不自行授予自动提交权限，未经明确要求不主动 push。分开报告验证、任务状态、提交和推送。
+pinni context <id> 接手（自动带入相关知识与目录），按需 pinni recall 查原文。独立验收加 --view verify，对照验收与实际 diff。
+只记目标、硬约束、改动、已尝试实测（--tried）、阻塞和未验证项；未锁定前任思路非硬约束。不写私密思考、聊天、偏好或密钥。
+复杂协作看 pinni guide collaboration --text。子 Agent 禁改 .pinni/、禁提交推送、禁止递归派发。
+保留用户修改，仅按授权提交，不自授自动提交，未经要求不主动 push。分开报告验证、状态、提交和推送。
 `;
 
 export const COLLABORATION_GUIDE = `# 大任务协作指南

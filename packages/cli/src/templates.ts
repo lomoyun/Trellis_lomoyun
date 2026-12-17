@@ -7,7 +7,7 @@ const END = "<!-- PINNI:END -->";
 const POINTER = `${START}\n${ENTRY}${END}`;
 const BASE: Record<string, string> = {
   ".pinni/config.yaml": "schemaVersion: 1\nproduct: pinni\ncontextBudget: 16384\nautoCommit: off\n",
-  ".pinni/project.md": "# 项目说明\n\n记录项目目标、目录结构和验证命令。\n",
+  ".pinni/project.md": "# 项目说明\n\n只记录项目背景、验证命令，以及代码表面看不出的全局开发要求与硬约束；不重复抄写目录结构。\n",
   ".pinni/.gitignore": "/.local/\n",
 };
 

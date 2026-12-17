@@ -28,8 +28,9 @@ function traceLines(content: string): string[] {
   if (trace.collected) lines.push(`基线：${show(object(trace.collected).baseCommit)}`);
   if (evidence.files) lines.push(`申报文件：${show(evidence.files)}`);
   if (evidence.blockers) lines.push(`阻塞：${show(evidence.blockers)}`);
+  if (evidence.tried) lines.push(`已尝试：${show(evidence.tried)}`);
   if (evidence.unverified) lines.push(`未验证：${show(evidence.unverified)}`);
-  if (evidence.next) lines.push(`下一步：${show(evidence.next)}`);
+  if (evidence.next) lines.push(`前任建议下一步：${show(evidence.next)}`);
   if (Array.isArray(evidence.reportedChecks) && evidence.reportedChecks.length) {
     lines.push("报告的检查：", ...evidence.reportedChecks.map((item) => `  - ${show(item)}`));
   }
@@ -54,7 +55,7 @@ export function formatText(data: JsonObject): string {
       : show(data.locks);
     lines.push(`已初始化：${yesNo(data.initialized)}`, `登记用户：${data.user ?? "未登记"}`,
       `已配置平台：${data.platforms === null ? "无法确认" : show(data.platforms)}  Hook：${data.hooks === null ? "无法确认" : show(data.hooks)}`,
-      `已有规范索引：${yesNo(data.hasSpecIndex)}  待更新模板：${data.templateUpdatesNeeded ?? "未检查"}`,
+      `项目知识：${data.specCount ?? "无法确认"} 篇  待更新模板：${data.templateUpdatesNeeded ?? "未检查"}`,
       `本地状态已被 Git 忽略：${yesNo(data.localIgnored)}`,
       `提交授权：${show(data.policy)}`, `锁：${lockText}  未完成事务：${show(data.pendingTransactions)}`,
       `活动任务：${rows(data.activeTasks).length}`, ...rows(data.activeTasks).map(taskLine));

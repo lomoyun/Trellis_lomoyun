@@ -344,3 +344,42 @@ it("honors explicit view over environment and environment over session", () => {
     expect(() => context(root, { session })).toThrow("execute");
   } finally { vi.unstubAllEnvs(); }
 });
+
+it("auto-assembles PRD-linked specs, high-confidence matches and a 1-line catalog across 50 specs without index.md", () => {
+  writeAtomic(root, ".pinni/spec/linked.md", "# 显式关联决策\n\n必须使用单线程计算队列，禁止跨线程共享句柄。\n");
+  writeAtomic(root, ".pinni/spec/tube-length.md", "# 扁管总长与有效长度\n\n## 业务定义\n总长与有效长度不可混用，计算换热面积必须取有效长度。\n");
+  writeAtomic(root, ".pinni/spec/dll-pool.md", "# 共享 DLL 计算池\n\n描述共享池并发上限与释放顺序。\n");
+  for (let i = 1; i <= 3; i++) {
+    writeAtomic(root, `.pinni/spec/old-${i}.md`, `status: superseded\n# 扁管有效长度旧版 ${i}\n\n已废弃旧公式。\n`);
+  }
+  for (let i = 1; i <= 44; i++) {
+    const id = String(i).padStart(2, "0");
+    writeAtomic(root, `.pinni/spec/topic-${id}.md`, `# 业务主题 ${id}\n\n无关的历史专题说明 ${id}。\n`);
+  }
+  createTask(root, {
+    id: "mche", title: "修正扁管有效长度计算", actor: "alice",
+    prd: "## 目标\n计算换热器扁管的有效长度，区分总长和有效长度。\n\n## 参考资料\n- .pinni/spec/linked.md\n",
+  });
+  const result = context(root, { id: "mche", budget: 16384 });
+  const serialized = JSON.stringify(result);
+  expect(Buffer.byteLength(serialized)).toBeLessThanOrEqual(16384);
+  expect(result.sections.find((part) => part.path === ".pinni/spec/linked.md")?.content).toContain("单线程计算队列");
+  const matched = result.sections.find((part) => part.path.startsWith(".pinni/spec/tube-length.md:"));
+  expect(matched?.content).toContain("总长与有效长度不可混用");
+  const catalog = result.sections.find((part) => part.path === ".pinni/spec");
+  expect(catalog?.content).toContain("- .pinni/spec/dll-pool.md：共享 DLL 计算池");
+  expect(catalog?.content).not.toContain("linked.md");
+  expect(catalog?.content).not.toContain("tube-length.md");
+  for (let i = 1; i <= 3; i++) expect(serialized).not.toContain(`old-${i}.md`);
+});
+
+it("does not falsely auto-expand unrelated specs on generic scaffold words", () => {
+  writeAtomic(root, ".pinni/spec/deploy-config.md", "# 部署配置说明\n\n## 目标\n完成测试配置与验证流程，确保符合验收标准。\n");
+  createTask(root, {
+    id: "generic", title: "常规修改", actor: "alice",
+    prd: "## 目标\n更新测试配置并验证\n\n## 验收标准\n- 测试通过\n",
+  });
+  const result = context(root, { id: "generic" });
+  expect(result.sections.some((part) => part.path.startsWith(".pinni/spec/deploy-config.md:"))).toBe(false);
+  expect(result.sections.find((part) => part.path === ".pinni/spec")?.content).toContain("- .pinni/spec/deploy-config.md：部署配置说明");
+});
