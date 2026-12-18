@@ -21,22 +21,22 @@ workflows and release scripts have been removed from the active tree.
 
 ## Independent repository
 
-The working clone is `E:/projects/Trellis_lite`, separate from the unchanged
-source checkout at `E:/projects/Trellis_lomoyun`. Its `origin` is
-https://github.com/lomoyun/Trellis_lomoyun.git; `upstream` remains the original
-project for explicit maintenance only. The fork retains history rather than
-starting an unrelated root commit.
+[lomoyun](https://github.com/lomoyun) maintains Pinni independently in
+[Trellis_lomoyun](https://github.com/lomoyun/Trellis_lomoyun). In this fork,
+`origin` refers to that repository and `upstream` to Mindfold's Trellis.
 
 ## Branch roles
 
-`main` mirrors `mindfold-ai/trellis:main`; keep TLL-specific commits off this
-branch. On 2026-09-11 it was aligned to upstream commit
-`6d2008d4d3a53478b4ec328bcb559848991024a2`.
+`main` is the Pinni product branch. It integrates `lomoyun/pinni-next-lite`
+while retaining the old upstream mirror at `6d2008d4` in its first-parent
+history. Use `upstream/main`, not this fork's `main`, for comparisons with
+Trellis.
 
-`tll-lite` is the TLL development branch, tracking `origin/tll-lite`. It retains
-all four custom commits through `a6329227291a01997fd1295e409f558cb66cb819`
-and the shared task/evidence history. Continue TLL development on this branch;
-review upstream changes separately before selectively adopting them here.
+The four upstream commits after the fork point through `6d2008d4` concern
+Trellis's active-task fallback, Pi subagent prompts, SQLite memory reader and
+task-tree archive handling. Their history is preserved. The Pinni tree omits
+those retired modules, their tests and the associated Trellis task records.
 
-Future upstream synchronization is an explicit Git maintenance operation; no
-automatic sync or push is configured.
+`tll-lite` retains the earlier Lite implementation and task history. Future
+upstream changes are reviewed individually; no automatic sync or push is
+configured.
