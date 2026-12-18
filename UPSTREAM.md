@@ -22,7 +22,7 @@ workflows and release scripts have been removed from the active tree.
 ## Independent repository
 
 [lomoyun](https://github.com/lomoyun) maintains Pinni independently in
-[Trellis_lomoyun](https://github.com/lomoyun/Trellis_lomoyun). In this fork,
+[lomoyun/pinni](https://github.com/lomoyun/pinni). In this fork,
 `origin` refers to that repository and `upstream` to Mindfold's Trellis.
 
 ## Branch roles
