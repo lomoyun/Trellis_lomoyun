@@ -2,9 +2,9 @@ import fs from "node:fs";
 import { hash, readText, relativeKey, specFile } from "./files.js";
 import { stringify } from "yaml";
 import { LiteError, resolveContextView, type ContextView, type Session, type Task, type TraceEvent } from "./model.js";
-import { countActiveSpecs, unfenced } from "./knowledge.js";
-import { listTasks, readTask } from "./tasks.js";
-import { readTrace, reportedEvidence, summarizeSessionTrace } from "./trace.js";
+import { unfenced } from "./knowledge.js";
+import { listTasks, readTask, TASK_ROOT } from "./tasks.js";
+import { readTaskTrace, reportedEvidence, summarizeSessionTrace } from "./trace.js";
 import { contextBudget } from "./config.js";
 
 export const CONTEXT_BUDGET = 16 * 1024;
@@ -12,8 +12,8 @@ const TASK_BRIEF_WARNING_BYTES = 8 * 1024;
 const OMITTED_CONTENT = "Budget exceeded: read this complete file at the recorded revision when needed; acceptance criteria were not partially truncated";
 const INDEX = ".pinni/spec/index.md";
 const TRACE_REF = /\.jsonl#\d+$/;
-const SPEC_HINT = ".pinni/spec";
-const PRD_SPEC = /\.pinni\/spec\/[A-Za-z0-9._/-]+\.md\b/g;
+const RULE = /^\s*(?:(?:[-+*]|\d+[.)])\s+)?规则\s*[:：]\s*(.*)$/;
+const LEGACY_MENTION = /\.pinni\/spec\/[A-Za-z0-9._/-]+\.md\b/;
 interface ContextSection { path: string; revision: string; content?: string; omitted?: string }
 export interface ContextResult {
   schemaVersion: 1;
@@ -41,33 +41,42 @@ export function context(root: string, options: { id?: string; session?: Session;
   const project = readText(root, ".pinni/project.md");
   if (project !== null) result.sections.push({ path: ".pinni/project.md", revision: hash(project), content: project });
   const explicitIndex = addSpecs(root, result, linked, options.specs ?? []);
-  if (id) addSpecHint(root, result);
-  return fitBudget(result, budget, explicitIndex);
+  result.sections.sort((a, b) => sectionPriority(a, explicitIndex) - sectionPriority(b, explicitIndex));
+  return fitBudget(result, budget);
 }
 
-/** @internal 从 PRD 正文（跳过代码块）提取点名的规范路径，按出现顺序去重。 */
-export function prdSpecs(prd: string): string[] {
-  const lines = prd.split(/\r?\n/);
+/** @internal 仅独立的“规则：路径”建立依赖；旧式提及只提示一次。 */
+export function prdSpecs(prd: string, warnings: string[] = [], archived = false): string[] {
+  const lines = verificationPrd({ prd }).split(/\r?\n/);
   const found = new Set<string>();
-  for (const i of unfenced(lines)) for (const match of lines[i].matchAll(PRD_SPEC)) found.add(match[0]);
+  let legacy = false;
+  for (const i of unfenced(lines)) {
+    const rule = RULE.exec(lines[i]);
+    if (!rule) {
+      if (LEGACY_MENTION.test(lines[i])) legacy = true;
+      continue;
+    }
+    const path = rule[1].trim().replaceAll("\\", "/");
+    if (path) found.add(path);
+    else warnings.push(`PRD 第 ${i + 1} 行的“规则：”后缺少 .pinni/spec/ 下的 Markdown 文件路径。`);
+  }
+  if (legacy) warnings.push(archived
+    ? "普通路径不再自动加载。归档任务只读，请用 context --spec <路径> 临时加载。"
+    : "普通路径不再自动加载。请在 PRD 中单独写一行“规则：路径”，或用 context --spec <路径> 临时加载。");
   return [...found];
 }
 
 /** 写任务时只提示、不拦截：PRD 点名但不存在或路径不安全的规范。 */
 export function missingPrdSpecs(root: string, prd: string): string[] {
-  return prdSpecs(prd).flatMap((key) => {
-    try { return specFile(root, key) === null ? [`PRD 点名的规范不存在：${key}`] : []; }
-    catch (error) { return [`PRD 点名的规范路径无效：${key}（${error instanceof Error ? error.message : String(error)}）`]; }
-  });
-}
-
-/** 其余有效知识只给数量，不加载正文，避免上下文随知识库膨胀。 */
-function addSpecHint(root: string, result: ContextResult): void {
-  const loaded = new Set(result.sections.map((part) => part.path).filter((key) => key.startsWith(".pinni/spec/")));
-  const rest = countActiveSpecs(root, loaded);
-  if (!rest) return;
-  const hint = `另有 ${rest} 篇项目知识未加载，需要时用 pinni recall <关键词> 查找。\n`;
-  result.sections.push({ path: SPEC_HINT, revision: hash(hint), content: hint });
+  const warnings: string[] = [];
+  for (const key of prdSpecs(prd, warnings)) {
+    try {
+      if (specFile(root, key) === null) warnings.push(`PRD 点名的规范不存在：${key}`);
+    } catch (error) {
+      warnings.push(`PRD 点名的规范路径无效：${key}（${error instanceof Error ? error.message : String(error)}）`);
+    }
+  }
+  return warnings;
 }
 
 function addSpecs(root: string, result: ContextResult, linked: string[], temporary: string[]): boolean {
@@ -79,13 +88,8 @@ function addSpecs(root: string, result: ContextResult, linked: string[], tempora
       key = relativeKey(path);
       if (seen.has(key)) return;
       seen.add(key);
-      if (source === "temporary") {
-        if (!key.startsWith(".pinni/spec/")) throw new LiteError("UNSAFE_PATH", "Explicit spec references must be inside .pinni/spec");
-        content = readText(root, key);
-      } else {
-        const file = specFile(root, key);
-        content = file === null ? null : fs.readFileSync(file, "utf8");
-      }
+      const file = specFile(root, key);
+      content = file === null ? null : fs.readFileSync(file, "utf8");
     } catch (error) {
       // PRD 点名失效或可选索引缺失不应阻断接力；本次调用传入的非法路径仍是参数错误。
       if (source === "temporary") throw error;
@@ -107,7 +111,7 @@ function addSpecs(root: string, result: ContextResult, linked: string[], tempora
 }
 
 /** 盲审只略去验收后连续附在文末的“完成情况 / 当前状态”列表或独立的“当前检查：”单行，不改原文。 */
-export function verificationPrd(task: Task): string {
+export function verificationPrd(task: Pick<Task, "prd">): string {
   const lines = task.prd.split("\n");
   let afterAcceptance = false;
   const reports: number[] = [];
@@ -143,20 +147,46 @@ function addTask(root: string, id: string, result: ContextResult): string[] {
   if (Buffer.byteLength(task.prd) + Buffer.byteLength(task.plan) > TASK_BRIEF_WARNING_BYTES) {
     result.warnings.push(`Task brief exceeds ${TASK_BRIEF_WARNING_BYTES} bytes: review independent deliverables; keep goal/scope/acceptance/steps concise and link details. No automatic split or truncation.`);
   }
-  const events = selectTrace(readTrace(root, id), result.view);
+  const events = selectTrace(readTaskTrace(root, id, task.directory), result.view);
   for (const event of events) {
     result.sections.push({ path: `${task.directory}/trace/${event.session}.jsonl#${event.seq}`,
       revision: event.revision, content: traceSummary(event, result.view) });
   }
   if (events.length && result.view !== "verify") result.warnings.push("Trace summaries are reported outcomes only; read referenced events for full evidence and snapshots when needed.");
-  return prdSpecs(task.prd);
+  const linked = prdSpecs(task.prd, result.warnings, task.directory.startsWith(`${TASK_ROOT}/archive/`));
+  const bound = task.meta.specs;
+  if (bound === undefined) return linked;
+  if (!Array.isArray(bound)) {
+    result.warnings.push("跳过无效的任务 specs：应为路径数组。");
+    return linked;
+  }
+  for (const path of bound) {
+    if (typeof path === "string") linked.push(path);
+    else result.warnings.push("跳过无效的任务 specs 条目：路径应为字符串。");
+  }
+  return linked;
+}
+
+function latestReviewHints(events: TraceEvent[]): Map<string, TraceEvent> {
+  const hints = new Map<string, TraceEvent>();
+  for (let i = events.length - 1; i >= 0; i--) {
+    const event = events[i];
+    if (event.type === "handoff" || !event.evidence || hints.has(event.session)) continue;
+    const { files, blockers, unverified } = reportedEvidence(event.evidence);
+    if ([files, blockers, unverified].some((items) => Array.isArray(items) && items.length > 0)) {
+      hints.set(event.session, event);
+    }
+  }
+  return hints;
 }
 
 function selectTrace(events: TraceEvent[], view: ContextView): TraceEvent[] {
   if (view === "full") return events;
   const groups = summarizeSessionTrace(events);
-  return [...groups.values()].flatMap((group) => {
-    const selected = new Set([group.latestStatus, group.latestEvidence]);
+  const hints = view === "verify" ? latestReviewHints(events) : undefined;
+  return [...groups].flatMap(([session, group]) => {
+    // 没有可见线索的历史会话仍保留原证据事件的版本和基线。
+    const selected = new Set([group.latestStatus, hints?.get(session) ?? group.latestEvidence]);
     if (view === "execute") {
       selected.add(group.latestHandoff);
       selected.add(group.latestTried);
@@ -185,7 +215,6 @@ function traceSummary(event: TraceEvent, view: ContextView): string {
 
 function sectionPriority(section: ContextSection, explicitIndex: boolean): number {
   if (section.path === ".pinni/project.md") return 2;
-  if (section.path === SPEC_HINT) return 6;
   if (TRACE_REF.test(section.path)) return 5;
   if (section.path === INDEX && !explicitIndex) return 4;
   if (section.path.startsWith(".pinni/spec/")) return 3;
@@ -193,8 +222,8 @@ function sectionPriority(section: ContextSection, explicitIndex: boolean): numbe
   return 1;
 }
 
-function fitBudget(result: ContextResult, budget: number, explicitIndex: boolean): ContextResult {
-  result.sections.sort((a, b) => sectionPriority(a, explicitIndex) - sectionPriority(b, explicitIndex));
+/** 按已排定的优先级装入完整内容。CLI 补充必要警告时沿用同一预算。 */
+export function fitBudget(result: ContextResult, budget: number): ContextResult {
   let used = Buffer.byteLength(JSON.stringify(result));
   if (used <= budget) return result;
   // 先预留全部引用及短于省略提示的正文，按 JSON 转义后的字节差计算余量。
@@ -202,6 +231,7 @@ function fitBudget(result: ContextResult, budget: number, explicitIndex: boolean
   const history = [];
   for (const section of result.sections) {
     const content = section.content;
+    if (content === undefined) continue;
     const trace = TRACE_REF.test(section.path);
     const omitted = result.view === "verify" ? "预算不足，请提高 --budget 后继续使用 --view verify。"
       : trace ? "Budget exceeded: read this event at the referenced sequence." : OMITTED_CONTENT;

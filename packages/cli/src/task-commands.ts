@@ -14,7 +14,7 @@ export function taskCommands(program: Command): void {
   tasks.command("list").option("--archive", "Include archive").action((options) => wrap(tasks, () => listTasks(runtime(tasks).root, options.archive)));
   tasks.command("show <id>").action((id: string) => wrap(tasks, () => readTask(runtime(tasks).root, id)));
   tasks.command("new <title>").option("--id <id>").option("--standard").option("--prd <file>").option("--plan <file>")
-    .option("--brief <text>", "直接填写任务正文，与 --prd 互斥；正文写出 .pinni/spec/ 路径即在接手时带入")
+    .option("--brief <text>", "直接填写任务正文，与 --prd 互斥；单独写一行“规则：.pinni/spec/口径.md”即可带入规范")
     .option("--start", "创建并绑定会话，需要非空的 --brief 或 --prd")
     .action((title: string, options) => wrap(tasks, () => {
       const env = runtime(tasks); writable(env);

@@ -356,17 +356,3 @@ export function readKnowledgeRefs(root: string, refs: string[], options: Pick<Op
   });
   return { schemaVersion: 1, results, warnings };
 }
-
-/** @internal 只计数未加载的有效规范：跳过 index.md、已加载项和已废弃文档；只读前 30 行，最多扫描 300 篇。 */
-export function countActiveSpecs(root: string, loaded: Set<string>): number {
-  const ignored: string[] = [];
-  let count = 0;
-  let scanned = 0;
-  for (const key of walk(root, ".pinni/spec", /\.md$/i, ignored)) {
-    if (key === ".pinni/spec/index.md" || loaded.has(key)) continue;
-    if (++scanned > MAX_FILES) break;
-    const doc = scan(key, ignored, () => load(root, key, "header"));
-    if (doc && !lineage(key, doc.lines, ignored).superseded) count++;
-  }
-  return count;
-}

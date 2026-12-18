@@ -8,7 +8,7 @@
 
 - **简单工作零存在感**：问答、排查、审阅、单独验证和低风险小修直接做，不建任务。
 - **普通任务两次调用**：`task new --start --brief` 开工 → `task finish` 收尾，不强制分阶段或写额外报告。
-- **跨窗口接力与独立验收**：一次 `pinni context <id>` 拿到目标、相关业务规则和客观进展；加 `--view verify` 屏蔽前任思路与自报检查，附带现场 Git 实际改动。
+- **跨窗口接力与独立验收**：一次 `pinni context <id>` 拿到目标、相关业务规则和客观进展；加 `--view verify` 隐藏前任叙述与自报检查，需要现场 Git 改动时再指定 `--base`。
 - **零重型依赖**：纯 TypeScript / Node.js 20+，零 Python、零常驻进程、零聊天库扫描。
 
 Pinni 是从 [Trellis](https://github.com/mindfold-ai/trellis) 独立演进的轻量化版本，上游来源与授权见 [UPSTREAM.md](UPSTREAM.md)、[LICENSE](LICENSE) 和 [COPYRIGHT](COPYRIGHT)。
@@ -79,6 +79,8 @@ pinni task finish pagination --expect $task.task.revision `
 
 > 需要先审计划、指定视图或声明代码归属时，可分步执行：`pinni task new` → `pinni task start <id> --expect <rev> [--view verify] [--files <path>]`。
 
+Quick 正文要展示独立成行的计划分隔符（`<!-- pinni:plan -->` 或 `<!-- tll:plan -->`）时，新建任务用 `--standard`。已有 Quick 任务先用 `pinni task expand <id> --expect <rev>` 展开，再用返回的新版本执行 `task update --prd`。
+
 ### 2. 中途记录、事实交接与清理
 
 ```powershell
@@ -96,15 +98,18 @@ pinni task cancel old-task --expect $rev --reason "需求撤销"
 pinni task archive pagination
 ```
 
+归档后，`task list` 默认隐藏该任务，`task list --archive` 可列出。仍可用原 ID 执行 `pinni task show pagination` 或 `pinni context pagination --view full` 追溯历史。归档任务只读，原窗口可以直接开新任务。
+
 ### 常用命令速查
 
 | 场景 | 命令 |
 | --- | --- |
 | 检查项目状态 | `pinni status --text` |
-| 查看任务列表（含归档） | `pinni task list [--archive] --text` |
+| 查看任务列表（可选含归档） | `pinni task list [--archive] --text` |
 | 一步开工 | `pinni task new "标题" --id <id> --start --brief "..."` |
 | 接手上下文 | `pinni context <id> --text` |
 | 独立盲审验收 | `pinni context <id> --view verify --text` |
+| 对照实际 Git 改动 | `pinni context <id> --view verify --base <commit> --text` |
 | 检索项目知识 | `pinni recall "关键词" --scope all --text` |
 | 读取引用原文 | `pinni read "<ref>" --text` |
 | 大任务协作指南 | `pinni guide collaboration --text` |
@@ -118,18 +123,32 @@ pinni task archive pagination
 
 ### 1. 让接手人直接看到必要规则（零索引、无新参数）
 
-把代码表面看不出的业务规则或硬约束写进 `.pinni/spec/*.md`，**在任务 PRD 里直接写出路径，接手时就会自动带入全文**：
+把代码看不出的业务规则和关键决策写进 `.pinni/spec/` 下的 Markdown 文件。在 PRD 中**每条规则单独写一行**，例如：
+
+```markdown
+## 目标
+重构换热面积计算，保留历史计算结果兼容性。
+
+## 硬约束
+规则：.pinni/spec/计算兼容性.md
+规则：.pinni/spec/车辆项目/历史 数据口径.md
+
+## 验收标准
+- 历史样本计算结果保持兼容。
+- 零值和单位完整保留。
+```
+
+可用 `--prd <文件>` 读取上述正文，短任务也能直接用 `--brief`：
 
 ```powershell
 $calc = pinni task new "重构计算模块" --id calc --start `
-  --brief "重构换热面积计算。验收：历史样本保持兼容。规则见 .pinni/spec/calc-compat.md" |
+  --brief "重构换热面积计算。验收：历史样本保持兼容。`n规则：.pinni/spec/计算兼容性.md" |
   ConvertFrom-Json
 ```
 
-- 三个视图（`execute` / `verify` / `full`）与已映射的只读 Hook 均自动加载 PRD 点名的规范（代码块内路径忽略）。
-- `task new` / `task update` 写错路径会立即在回执 `warnings` 中提示，不拦截保存。
-- 其余有效规范不注入正文，只在末尾附一行「另有 N 篇项目知识未加载，需要时用 `pinni recall` 查找」（已标 `status: superseded` 的旧文档不计入），知识库增长不会撑爆 16 KiB 预算。
-- 临时多看一篇可用 `pinni context <id> --spec .pinni/spec/units.md`。
+- `- 规则: 路径` 也有效。普通提及（如“本次不再使用 .pinni/spec/old-export.md 中的旧规则”）、围栏代码和末尾历史完成报告不建立依赖。缺失或不安全的声明会在创建、更新及读取时提示，任务照常保存。
+- 三个视图与已映射的只读 Hook 都按 PRD 声明、历史 Fusion 绑定、临时 `context --spec` 的顺序加载，重复路径只取首次。已有 `project.md` 和可选 `spec/index.md` 仍会读取。普通上下文不扫描或统计其他规范，需要探索时用 `pinni recall`。
+- **从 Next 升级**：旧式路径提及不再自动加载，检测到后只提示一次，不改写任务。可补写 `规则：`，也可用 `pinni context calc --spec .pinni/spec/units.md` 临时加载。归档任务用临时方式。
 
 ### 2. 按需检索与废弃追踪
 
@@ -147,8 +166,17 @@ if ($hits.results.Count) { pinni read $hits.results[0].ref --text }
 | 视图 | 适用场景 | 可见内容 |
 | --- | --- | --- |
 | `execute`（默认） | 接手继续开发 | 任务与 Plan、PRD 点名的规范、各会话最近状态、证据摘要、最近已试方案（`--tried`）、交接与前任建议（非硬约束）；事件身份仅显示人员。 |
-| `verify` | 独立盲审验收 | 任务元数据、验收正文、PRD 点名的规范、版本、基线提交、改动文件、阻塞、未验证项，以及 **CLI 现场从基线读取的真实 Git 改动**（可用 `--base` 指定基线或 `--no-git-diff` 关闭）。严格排除 Plan、交接、已试方案、前任叙述、事件身份、下一步与自报检查。 |
+| `verify` | 独立盲审验收 | 任务元数据、验收正文、规则、版本，以及每个会话最近的非交接状态和最近一条有效核验线索（申报文件、阻塞、未验证项）。不展示 Plan、交接、已试方案、前任叙述、事件身份、下一步或自报检查。 |
 | `full` | 完整审计 | 全部事件、完整身份、申报检查与原始证据。 |
+
+```powershell
+pinni context calc --view verify                    # 只读任务和证据，不查询 Git
+pinni context calc --view verify --base abc123      # 换成实际比较基线，检查前任漏报的改动
+```
+
+每条线索保留当时的版本和基线；历史阻塞是否仍存在，需要独立核对。CLI 不从 Trace 推断任务起点。`--base` 比较指定提交与当前工作区，列出最多 50 个已跟踪及未跟踪文件，排除 `.pinni/`。同时传 `--no-git-diff` 时不查询；基线不可用会警告。
+
+默认预算为 **16 KiB**（紧凑 JSON 的 UTF-8 字节数）。任务文档、项目说明、指定规则、可选索引和 Trace 优先于 Git 摘要。正文放不下时保留引用，整段省略；Git 按完整文件项裁减。可用 `--budget 32768` 提高预算。
 
 ---
 
@@ -163,7 +191,7 @@ if ($hits.results.Count) { pinni read $hits.results[0].ref --text }
 - 只在本次改动文件内顺手清理；跨模块重构先给清单，确认后再改。
 ```
 
-需要强约束时，把格式和提交信息校验挂进仓库 Git hooks（`pre-commit` / `commit-msg`）。
+确定性检查交给脚本、Git hooks（`pre-commit` / `commit-msg`）或 CI；个人长期偏好和 Agent 调度由宿主管理。
 
 ---
 
@@ -230,5 +258,5 @@ pnpm smoke:pack
 ```
 
 - 完整持久化、并发、上下文预算、视图投影、检索与迁移契约见 [docs/contracts.md](docs/contracts.md)。
-- 平台与 Hook 说明见 [docs/platforms.md](docs/platforms.md)，历史验证记录见 [docs/verification.md](docs/verification.md)。
+- 平台与 Hook 说明见 [docs/platforms.md](docs/platforms.md)，另见 [Next Lite 验收记录](docs/next-lite-verification.md)和[历史验证记录](docs/verification.md)。
 - 两个包均为 `private`，未配置公开发布；本地直接用 `pnpm pinni`，打包离线安装路径由 `pnpm smoke:pack` 覆盖。

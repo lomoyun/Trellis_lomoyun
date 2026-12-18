@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { entries, filePath, hash, json, readText, safeName, withLock, writeAtomic } from "./files.js";
 import { contextView, type ContextView, LiteError, object, requiredText, resolveContextView, type Actor, type Task, type Session } from "./model.js";
 import { changesFor, transact } from "./transactions.js";
-import { assertRevision, assertTaskBrief, prepareTask, readTask, readTaskDirectory, TASK_ROOT, taskFiles, type NewTask } from "./tasks.js";
+import { assertRevision, assertTaskBrief, prepareTask, readTask, readWritableTask, taskFiles, type NewTask } from "./tasks.js";
 
 export function sessionPath(id: string): string {
   return `.pinni/.local/sessions/${safeName(id)}.json`;
@@ -53,7 +53,7 @@ export function nativeSession(root: string, platform: string, nativeId: string):
 
 export function bindSession(root: string, sessionId: string, task: string): Session {
   return withLock(root, "project", () => {
-    readTask(root, task);
+    readWritableTask(root, task);
     const session = readSession(root, sessionId);
     session.task = task;
     session.updatedAt = new Date().toISOString();
@@ -129,7 +129,7 @@ function persistStart(root: string, task: Omit<Task, "revision" | "files">, sele
 
 export function startTaskSession(root: string, id: string, options: SessionOptions & { expectedRevision: string; actor: Actor; view?: ContextView }): StartedTask {
   return withLock(root, "project", () => {
-    const task = readTask(root, id);
+    const task = readWritableTask(root, id);
     assertRevision(task, options.expectedRevision);
     return persistStart(root, task, selectedSession(root, options), options);
   });
@@ -138,12 +138,7 @@ export function startTaskSession(root: string, id: string, options: SessionOptio
 function assertReusableBinding(root: string, taskId: string): void {
   let previous: Task;
   try {
-    try { previous = readTask(root, taskId); }
-    catch (error) {
-      // 任务归档后，原会话仍可按归档副本确认已结束，再换绑。
-      if (!(error instanceof LiteError) || error.code !== "NOT_FOUND") throw error;
-      previous = readTaskDirectory(root, `${TASK_ROOT}/archive/${safeName(taskId)}`);
-    }
+    previous = readTask(root, taskId);
     // 普通读取兼容缺失的 Standard 正文；自动换绑必须确认原任务完整。
     if (previous.format === "standard") {
       const names = entries(root, previous.directory).map((entry) => entry.name);

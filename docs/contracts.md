@@ -29,10 +29,16 @@ consumes one value. Repeat the flag to supply more, e.g.
   only meta, revision, format and directory, plus the usual session, sessionSource,
   autoResolved and view at the top level. Use `task.revision` for the next write.
   Both formats accept `--plan` and otherwise use the default S1 plan. Inline
-  briefs and shortcut PRDs cannot be blank or contain a Quick plan boundary;
-  use `--standard` to preserve literal separator examples.
+  briefs and shortcut PRDs cannot be blank.
 - Quick: YAML frontmatter plus PRD and Plan separated by `<!-- pinni:plan -->`.
   Accept `<!-- tll:plan -->` when reading and emit the new separator on edits.
+  Before locking, Core checks the supplied or title-generated PRD against the
+  same boundary the parser sees, including the newline before the real separator.
+  A conflicting LF/CRLF line, even at the end, fails with `INVALID_DATA`; create
+  with `--standard` instead. Inline mentions and a marker at byte zero round-trip.
+  Updates check revision first, then the replacement PRD. On conflict, run
+  `task expand` and use its returned revision for `task update --prd`. No failed
+  boundary check writes task documents, bindings, events or a transaction.
 - Standard: task.json, prd.md and plan.md in the same stable directory.
 - Unknown metadata survives writes. Identity/creator/creation time are immutable.
 - Explicit expand only. Reject competing formats and existing expansion targets.
@@ -48,14 +54,22 @@ consumes one value. Repeat the flag to supply more, e.g.
 
 ### PRD-referenced knowledge
 
-There is no binding field or flag. A `.pinni/spec/<path>.md` written anywhere in
-the PRD body outside code fences is a dependency of that task, in order of first
-appearance. Context loads it in every view; the task revision covers the PRD
-text, not the spec bodies. `task new` (with or without `--start`) and
-`task update` check each referenced path and add non-blocking `warnings` for
-missing files or unsafe paths (directories, links, escaping segments); the
-receipt is unchanged when there is nothing to report. A legacy `specs` metadata
-field is preserved as unknown metadata and never loaded.
+Declare one dependency per line: `规则：.pinni/spec/车辆项目/历史 数据口径.md`.
+Both colons (`:` and `：`) and Markdown bullet or numbered list prefixes work.
+The rest of the line is the path, including internal spaces. Only regular
+Markdown files under `.pinni/spec/` are eligible. Ignore fenced examples,
+ordinary mentions and the trailing reports described below, including in full
+view. All tasks use this same grammar. The task revision covers the declaration,
+not the spec body.
+
+`task new` (draft and `--start`), `task update`, context and read-only hooks
+use the same parser. Missing, escaping or linked declarations produce warnings
+without blocking saves or reading unsafe targets. A clean write receipt has no
+`warnings` field. Former Next-style path mentions trigger one migration hint:
+declare the rule or use `context --spec` (temporary only for archived tasks).
+Read legacy Fusion `meta.specs` arrays after declarations. Preserve the original
+field and unrelated metadata. There is no task-level `--spec` or `--clear-specs`
+option, new parser version or automatic rewrite.
 
 ### Cancel and archive
 
@@ -63,8 +77,14 @@ field is preserved as unknown metadata and never loaded.
 `cancelled` (optionally storing `cancelReason`) without a bound session;
 done/cancelled fail with `INVALID_STATUS`. `task archive <id>` moves a done or
 cancelled task directory byte-for-byte to `.pinni/tasks/archive/<id>` without
-rewriting traces, refusing symlinks and existing targets. A session still bound
-to an archived task is checked against the archived copy before rebinding.
+rewriting traces, refusing symlinks and existing targets. `task list` excludes
+archives unless `--archive` is passed. `task show`, all context views and trace
+reads resolve the original ID in the active or archived directory. A collision
+is a `CONFLICT`. Current document revisions use the resolved paths. Event
+references point into the actual trace directory; original revisions, snapshots,
+attachments and evidence remain unchanged. Mutations, binding, start and event
+retries on an archive fail with `TASK_ARCHIVED`. A session still bound to an
+archived task is checked against the archived copy before rebinding.
 
 ## Trace
 
@@ -141,9 +161,10 @@ Selection: explicit ID, then local session binding, otherwise active candidates 
 Read paths never create local state. Default budget is 16 KiB of compact JSON;
 the shared YAML contextBudget or explicit --budget can change it. Under pressure,
 reserve all references, then pack complete content by priority: PRD (or the
-Quick document), other visible task files, project, PRD-referenced specs followed by
-temporary `context --spec` paths, optional `spec/index.md`, trace summaries, then
-one count line for unloaded specs. Skip oversized content without evicting later small items. Each omitted item
+Quick document), other visible task files, project, PRD declarations, historical
+bindings, temporary `context --spec` paths, optional `spec/index.md`, trace
+summaries, then an explicitly requested live Git summary. Skip oversized content
+without evicting later small items. Each omitted document or event
 retains its path, revision and `omitted` hint. Acceptance criteria are never
 partially truncated. If references alone exceed the budget, the command
 returns `CONTEXT_BUDGET` rather than raising the limit. JSON escaping and UTF-8
@@ -153,11 +174,9 @@ All views and mapped read-only hooks use the current workspace contents and
 LF-normalized document revisions. Skip missing or unsafe PRD references with
 warnings. Keep the first occurrence of a normalized path, including an
 explicitly requested index. An absent implicit index is silent; an index above
-1200 bytes warns. When a task is selected, other active specs (excluding
-`index.md`, loaded paths and superseded documents; header-only reads, at most
-300 files) are only counted: a `.pinni/spec` section says how many remain and
-points to `pinni recall`. No spec body is selected by keyword, no catalog is
-built, and no search result, task attachment or other task body is injected.
+1200 bytes warns. Neither context nor hooks walk the spec directory or count
+unrelated documents. Use `recall` for discovery. No search results, task
+attachments or other task bodies are injected.
 
 Context warns when combined PRD/Plan text exceeds 8 KiB, independent of output
 budget. This is advisory, not a size rejection or proof of multiple deliverables.
@@ -177,15 +196,26 @@ and binding, not historical events. Context and hooks use the following projecti
   before selecting status and evidence, including when a handoff was the only
   event. Trace hints are limited to revision, collected.baseCommit, reportedOnly,
   files, blockers and unverified. Omit narratives, actors, tried, next,
-  reportedChecks and raw evidence. A bare done or tried-only event does not
-  displace prior evidence. CLI `context <id> --view verify` additionally attaches
-  a read-only `gitDiff` (up to 50 files, excluding `.pinni/`) computed live from
-  the latest trace `collected.baseCommit` or `--base`, so reviewers see changes
-  the predecessor did not report; `--no-git-diff` disables it.
+  reportedChecks and raw evidence. Per session, keep the latest non-handoff
+  status and the latest non-handoff event with nonempty normalized files,
+  blockers or unverified. Deduplicate by event. Checks, attempts, advice, notes
+  and empty lists alone cannot displace a hint. If no hints exist, keep the
+  original latest evidence reference. Never merge events or carry historical
+  blockers forward as current facts.
 - **full**: include every event's reference, actor, original collected fields,
   rawEvidence and normalized evidence with a field index. Prefer recent evidence
   when space is tight. Read snapshots and omitted events at the referenced
   `trace/<session>.jsonl#<seq>`. Sequence is local to that session.
+
+Only the CLI, with a selected task, resolved `verify` view and explicit `--base`,
+queries Git. `--no-git-diff` wins. Trace commits are historical evidence, not
+inferred comparison bases. `gitDiff` compares the specified commit to the worktree,
+excluding `.pinni/`, with tracked numstat (binary counts are null), renames and
+untracked paths. Cap the combined lists at 50 files. Fit whole entries in the
+remaining compact JSON budget, tracked first, and set `truncated` when shortened.
+Warn instead of reporting no changes when Git fails or the summary cannot fit.
+Required warnings share the same byte limit; if references and warnings alone
+do not fit, return `CONTEXT_BUDGET`. Core and hooks never invoke Git.
 
 Keep reports out of the PRD. In Quick and Standard documents, verify recognizes
 consecutive trailing report lists under `## 完成情况` or `## 当前状态`, or a

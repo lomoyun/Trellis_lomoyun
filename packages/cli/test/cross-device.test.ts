@@ -23,7 +23,7 @@ it("merges independent session traces across clones while surfacing PRD conflict
   identity(a, "alice");
   const spec = ".pinni/spec/portable.md";
   writeAtomic(a, spec, "Portable business rule");
-  const task = createTask(a, { id: "portable", title: "Portable", actor: "alice", prd: `## Acceptance\nOriginal acceptance\n\n## 参考资料\n- ${spec}\n` });
+  const task = createTask(a, { id: "portable", title: "Portable", actor: "alice", prd: `## Acceptance\nOriginal acceptance\n\n## 参考资料\n- 规则：${spec}\n` });
   git(a, ["add", "--", ".pinni"]);
   git(a, ["commit", "-qm", "fixture"]);
   git(a, ["push", "origin", "main"]);

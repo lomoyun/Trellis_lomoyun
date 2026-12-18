@@ -70,7 +70,7 @@ export function formatText(data: JsonObject): string {
       const diff = object(data.gitDiff);
       const base = String(diff.baseCommit).slice(0, 8);
       const head = diff.headCommit ? String(diff.headCommit).slice(0, 8) : "无";
-      lines.push(`\nCLI 现场 Git 实测（基线 ${base} → HEAD ${head}，已排除 .pinni/）`);
+      lines.push(`\nCLI 现场 Git 实测（基线 ${base} → 当前工作区，HEAD ${head}，已排除 .pinni/）`);
       const changed = rows(diff.changedFiles);
       const untracked = Array.isArray(diff.untrackedFiles) ? diff.untrackedFiles.map(String) : [];
       if (!changed.length && !untracked.length) lines.push("相对基线无业务文件改动。");
@@ -79,7 +79,7 @@ export function formatText(data: JsonObject): string {
         lines.push(`  - ${stat}  ${file.path}`);
       }
       for (const file of untracked) lines.push(`  - [未跟踪]  ${file}`);
-      if (diff.truncated) lines.push("改动文件较多，列表已截断。");
+      if (diff.truncated) lines.push("受文件数或上下文预算限制，改动列表已截断。");
     }
   } else if (data.archived) {
     lines.push(`已归档 ${data.id}：${data.from} -> ${data.to}`);

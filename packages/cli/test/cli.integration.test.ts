@@ -43,22 +43,27 @@ it("installs six shared files and updates idempotently", () => {
 it("warns about missing PRD-referenced specs on task writes without blocking, and no longer accepts binding flags", () => {
   writeAtomic(root, ".pinni/spec/compat.md", "COMPAT_BODY");
   const prdFile = path.join(root, "prd.md");
-  writeAtomic(root, "prd.md", "## 参考资料\n- .pinni/spec/compat.md\n- .pinni/spec/lost.md\n");
+  writeAtomic(root, "prd.md", "## 参考资料\n- 规则：.pinni/spec/compat.md\n- 规则: .pinni/spec/lost.md\n");
   const draft = run(["task", "new", "Rules", "--standard", "--id", "rules", "--prd", prdFile]);
   expect(draft.status).toBe(0);
   expect(draft.data.warnings).toEqual(["PRD 点名的规范不存在：.pinni/spec/lost.md"]);
   expect(draft.data.meta).not.toHaveProperty("specs");
-  const quiet = run(["task", "new", "Quiet", "--id", "quiet", "--start", "--brief", "验收：遵守 .pinni/spec/compat.md"]);
+  const quiet = run(["task", "new", "Quiet", "--id", "quiet", "--start", "--brief", "规则：.pinni/spec/compat.md"]);
   expect(quiet.status).toBe(0);
   expect(quiet.data).not.toHaveProperty("warnings");
-  const loud = run(["task", "new", "Loud", "--id", "loud", "--start", "--brief", "验收：遵守 .pinni/spec/gone.md", "--text"]);
+  const loud = run(["task", "new", "Loud", "--id", "loud", "--start", "--brief", "规则：.pinni/spec/gone.md", "--text"]);
   expect(loud.status).toBe(0);
   expect(loud.output).toContain("提示：PRD 点名的规范不存在：.pinni/spec/gone.md");
-  writeAtomic(root, "prd.md", "## 参考资料\n- .pinni/spec/compat.md\n");
+  writeAtomic(root, "prd.md", "## 参考资料\n- 规则：.pinni/spec/compat.md\n");
   const fixed = run(["task", "update", "rules", "--expect", String(draft.data.revision), "--prd", prdFile]);
   expect(fixed.status).toBe(0);
   expect(fixed.data).not.toHaveProperty("warnings");
   expect(run(["context", "rules"]).output).toContain("COMPAT_BODY");
+  writeAtomic(root, "prd.md", "本次不再使用 .pinni/spec/compat.md 中的旧规则。\n- .pinni/spec/lost.md");
+  const old = run(["task", "update", "rules", "--expect", String(fixed.data.revision), "--prd", prdFile]);
+  expect(old.data.warnings).toEqual([expect.stringMatching(/规则：.*context --spec/)]);
+  expect(run(["context", "rules"]).output).not.toContain("COMPAT_BODY");
+  expect(run(["context", "rules", "--spec", ".pinni/spec/compat.md"]).output).toContain("COMPAT_BODY");
   for (const args of [["task", "new", "X", "--spec", ".pinni/spec/compat.md"], ["task", "update", "rules", "--expect", "x", "--clear-specs"]]) {
     expect(run(args).data).toHaveProperty("error.code", "COMMAND_FAILED");
   }
@@ -311,6 +316,43 @@ it("supports a draft brief, readable start receipts and full session identity wi
   } finally { vi.unstubAllEnvs(); }
 }, 30000);
 
+it("rejects ambiguous Quick input in drafts and starts but preserves the same examples in Standard", () => {
+  const prd = "Example\r\n<!-- tll:plan -->\r\n验收：完整显示\r\n<!-- pinni:plan -->";
+  writeAtomic(root, "example.md", prd);
+  const file = ["--prd", path.join(root, "example.md")];
+  const create = ["task", "new", "Example", "--id", "example", "--platform", "codex", "--native-session", "window"];
+  const before = files(root, true);
+  for (const input of [file, ["--brief", prd]]) {
+    for (const mode of [[], ["--start"]]) {
+      const result = run([...create, ...mode, ...input]);
+      expect(result.data).toMatchObject({ error: { code: "INVALID_DATA", message: expect.stringContaining("--standard") } });
+      expect(files(root, true)).toEqual(before);
+    }
+  }
+  const standard = run([...create, "--standard", ...file]);
+  expect(standard.data).toMatchObject({ format: "standard", prd });
+  expect(readText(root, ".pinni/tasks/example/prd.md")).toBe(prd);
+  expect(run(["context", "example", "--view", "verify"]).data.sections).toContainEqual(expect.objectContaining({ content: prd }));
+}, 30000);
+
+it("requires explicit expansion and its new revision before updating a Quick PRD with a boundary", () => {
+  const prd = "Example\n<!-- pinni:plan -->\n验收：必须保留";
+  writeAtomic(root, "example.md", prd);
+  const draft = run(["task", "new", "Example", "--id", "example", "--brief", "Original"]).data;
+  const update = ["task", "update", "example", "--prd", path.join(root, "example.md"), "--expect"];
+  const before = files(root, true);
+  expect(run([...update, String(draft.revision)]).data).toMatchObject({
+    error: { code: "INVALID_DATA", message: expect.stringMatching(/task expand.*revision/) },
+  });
+  expect(files(root, true)).toEqual(before);
+  expect(readTask(root, "example").revision).toBe(draft.revision);
+  const expanded = run(["task", "expand", "example", "--expect", String(draft.revision)]).data;
+  expect(run([...update, String(draft.revision)]).data).toHaveProperty("error.code", "REVISION_CONFLICT");
+  expect(readTask(root, "example")).toMatchObject({ format: "standard", prd: "Original", revision: expanded.revision });
+  expect(run([...update, String(expanded.revision)]).data).toMatchObject({ prd, plan: draft.plan });
+  expect(readTask(root, "example").prd).toBe(prd);
+}, 30000);
+
 it("rejects conflicting, empty, read-only and duplicate starts without partial state", () => {
   run(["init"]);
   writeAtomic(root, "empty.md", " \n");
@@ -438,14 +480,16 @@ it("shows live Git changes in blind review and supports cancel, archive and rebi
   expect(run(["task", "finish", "fast", "--expect", rev, "--summary", "done", "--changed", "src/app.ts"]).status).toBe(0);
 
   // 前任只报了 src/app.ts；现场 Git 摘要必须暴露漏报的未跟踪文件，并排除 .pinni/。
-  const verify = run(["context", "fast", "--view", "verify"]);
+  const review = ["context", "fast", "--view", "verify"];
+  expect(run(review).data).not.toHaveProperty("gitDiff");
+  const verify = run([...review, "--base", "HEAD"]);
   expect(verify.data).toHaveProperty("gitDiff.changedFiles", [{ path: "src/app.ts", added: 2, deleted: 1 }]);
   expect(verify.data).toHaveProperty("gitDiff.untrackedFiles", ["src/unreported.ts"]);
-  const verifyText = run(["context", "fast", "--view", "verify", "--text"]).output;
+  const verifyText = run([...review, "--base", "HEAD", "--text"]).output;
   expect(verifyText).toContain("CLI 现场 Git 实测");
   expect(verifyText).toContain("[未跟踪]  src/unreported.ts");
-  expect(run(["context", "fast", "--view", "verify", "--no-git-diff"]).data).not.toHaveProperty("gitDiff");
-  expect(run(["context", "fast"]).data).not.toHaveProperty("gitDiff");
+  expect(run([...review, "--base", "HEAD", "--no-git-diff"]).data).not.toHaveProperty("gitDiff");
+  expect(run(["context", "fast", "--base", "HEAD"]).data).not.toHaveProperty("gitDiff");
   expect(run(["context", "fast", "--view", "verify", "--base", "no-such-ref"]).data.warnings).toEqual(expect.arrayContaining([expect.stringContaining("no-such-ref")]));
 
   const draft = run(["task", "new", "可取消任务", "--id", "drop"]).data;
@@ -457,6 +501,16 @@ it("shows live Git changes in blind review and supports cancel, archive and rebi
   expect(run(["task", "archive", "drop", "--text"]).output).toContain("已归档 drop");
   expect(run(["task", "list"]).data.tasks).toEqual([]);
   expect(run(["task", "list", "--archive"]).data.tasks).toHaveLength(2);
+  expect(run(["task", "show", "drop"]).data).toMatchObject({ meta: { cancelReason: "不再需要" } });
+  const history = run(["task", "show", "fast"]).data;
+  expect(history.directory).toBe(".pinni/tasks/archive/fast");
+  expect(run(["context", "fast"]).output).toContain(`.pinni/tasks/archive/fast/trace/${session}.jsonl#1`);
+  expect(run(review).output).toContain("src/app.ts");
+  expect(run(["context", "fast", "--view", "full"]).output).toContain("rawEvidence");
+  for (const args of [["task", "update"], ["task", "start"], ["checkpoint"]]) {
+    const extra = args[0] === "checkpoint" ? ["--summary", "late"] : [];
+    expect(run([...args, "fast", "--expect", String(history.revision), ...extra]).data).toHaveProperty("error.code", "TASK_ARCHIVED");
+  }
 
   // 原会话仍绑定已归档的 fast：应确认它已结束后允许换绑，而不是报 INVALID_TASK。
   const next = run(["--session", session, "task", "new", "下一项", "--id", "next", "--start", "--brief", "验收：换绑成功"]);

@@ -2,14 +2,51 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { listSessions, resolveTaskSession, startTaskSession, bindSession, checkpoint, context, createAndStartTask, createSession, createTask, expandTask, hash, missingPrdSpecs, nativeSession, prdSpecs, readSession, readTask, readText, readTrace, readTransaction, recover, sessionPath, updateTask, writeAtomic, type CheckpointInput } from "../src/index.js";
+import { archiveTask, cancelTask, listTasks, listSessions, resolveTaskSession, startTaskSession, bindSession, checkpoint, context, createAndStartTask, createSession, createTask, expandTask, hash, missingPrdSpecs, nativeSession, prdSpecs, readSession, readTask, readText, readTrace, readTransaction, recover, sessionPath, updateTask, writeAtomic, type CheckpointInput } from "../src/index.js";
 
 let root: string;
 beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "pinni-core-")); });
 afterEach(() => { vi.restoreAllMocks(); fs.rmSync(root, { recursive: true, force: true }); });
 
 describe("task storage", () => {
-  it.each(["quick", "standard"] as const)("keeps a legacy specs field in %s as plain metadata without loading it", (format) => {
+  it.each(["pinni", "tll"])("guards Quick drafts and updates against %s boundaries before any transaction", (marker) => {
+    const line = `<!-- ${marker}:plan -->`;
+    const input = { id: "example", actor: "Alice", title: "Example" };
+    const conflict = expect.objectContaining({ code: "INVALID_DATA", message: expect.stringContaining("--standard") });
+    const invalid = [`Goal\n${line}\nAcceptance`, `Goal\r\n${line}\r\nAcceptance`, `Goal\n${line}`, `Goal\r\n${line}`];
+    for (const prd of invalid) {
+      expect(() => createTask(root, { ...input, prd })).toThrow(conflict);
+      expect(() => createAndStartTask(root, { ...input, prd }, { nativeId: "window", defaultActor: () => "Alice" })).toThrow(conflict);
+    }
+    expect(() => createTask(root, { ...input, title: invalid[0] })).toThrow(conflict);
+    expect(fs.existsSync(path.join(root, ".pinni"))).toBe(false);
+    expect(listSessions(root)).toEqual([]);
+    expect(nativeSession(root, "generic", "window")).toBeUndefined();
+
+    const task = createTask(root, { ...input, prd: "Original", plan: "Keep plan" });
+    const transactions = path.join(root, ".pinni/.local/transactions");
+    const before = fs.readdirSync(transactions);
+    for (const prd of invalid) {
+      expect(() => updateTask(root, input.id, { expectedRevision: task.revision, prd, plan: "Replacement", metadata: { owner: "Bob" } }))
+        .toThrow(expect.objectContaining({ code: "INVALID_DATA", message: expect.stringMatching(/task expand.*revision/) }));
+    }
+    expect(() => updateTask(root, input.id, { expectedRevision: "stale", prd: invalid[0] }))
+      .toThrow(expect.objectContaining({ code: "REVISION_CONFLICT" }));
+    expect(readTask(root, input.id)).toEqual(task);
+    expect(readTrace(root, input.id)).toEqual([]);
+    expect(fs.readdirSync(transactions)).toEqual(before);
+  });
+
+  it("allows examples that round-trip through the Quick parser, including a marker on the first line", () => {
+    const prd = "<!-- pinni:plan -->\nUse <!-- tll:plan --> here\n <!-- pinni:plan -->\n<!-- tll:plan --> ";
+    const plan = "Plan\n<!-- pinni:plan -->\nPlan example";
+    const task = createTask(root, { id: "safe", actor: "Alice", title: "Example", prd, plan });
+    expect(task).toMatchObject({ prd, plan });
+    const next = "<!-- tll:plan -->\nAcceptance: keep <!-- pinni:plan -->";
+    expect(updateTask(root, "safe", { expectedRevision: task.revision, prd: next })).toMatchObject({ prd: next, plan });
+  });
+
+  it.each(["quick", "standard"] as const)("reads legacy specs in %s without rewriting bindings or unknown metadata", (format) => {
     const spec = ".pinni/spec/legacy.md";
     writeAtomic(root, spec, "LEGACY_BODY");
     const task = createTask(root, { id: "rules", title: "Calculation", actor: "Alice", format });
@@ -17,8 +54,9 @@ describe("task storage", () => {
     const saved = updateTask(root, "rules", { expectedRevision: task.revision, metadata: { specs: [spec], custom: 42 } });
     expect(saved.meta).toMatchObject({ schemaVersion: 1, specs: [spec], custom: 42 });
     const kept = updateTask(root, "rules", { expectedRevision: saved.revision, plan: "- [ ] S2: next\n" });
-    expect(kept.meta.specs).toEqual([spec]);
-    expect(JSON.stringify(context(root, { id: "rules" }))).not.toContain("LEGACY_BODY");
+    expect(kept.meta).toMatchObject({ specs: [spec], custom: 42 });
+    expect(JSON.stringify(context(root, { id: "rules" }))).toContain("LEGACY_BODY");
+    expect(readTask(root, "rules")).toEqual(kept);
   });
 
   it("extracts PRD-referenced specs outside code fences and reports missing or unsafe ones without blocking writes", () => {
@@ -26,16 +64,19 @@ describe("task storage", () => {
     writeAtomic(root, ".pinni/spec/file.txt", "text");
     fs.mkdirSync(path.join(root, ".pinni/spec/dir.md"));
     const prd = [
-      "## 参考资料", "- .pinni/spec/ok.md 和 .pinni/spec/ok.md", "- .pinni/spec/missing.md", "- .pinni/spec/dir.md",
-      "- .pinni/spec/file.txt/child.md", "- .pinni/spec/../project.md", "- C:\\rules.md",
-      "```md", ".pinni/spec/fenced.md", "```",
+      "## 参考资料", "规则：.pinni/spec/ok.md", "+ 规则: .pinni/spec/ok.md", "- 规则：.pinni/spec/missing.md", "* 规则：.pinni/spec/dir.md",
+      "1. 规则：.pinni/spec/file.txt/child.md", "2) 规则：.pinni/spec/../project.md", "规则：C:\\rules.md", "规则：.pinni/spec/file.txt",
+      "```md", "规则：.pinni/spec/fenced.md", "```",
     ].join("\n");
     expect(prdSpecs(prd)).toEqual([".pinni/spec/ok.md", ".pinni/spec/missing.md", ".pinni/spec/dir.md",
-      ".pinni/spec/file.txt/child.md", ".pinni/spec/../project.md"]);
+      ".pinni/spec/file.txt/child.md", ".pinni/spec/../project.md", "C:/rules.md", ".pinni/spec/file.txt"]);
     const warnings = missingPrdSpecs(root, prd);
-    expect(warnings).toHaveLength(4);
+    expect(warnings).toHaveLength(6);
     expect(warnings[0]).toContain("不存在：.pinni/spec/missing.md");
     for (const key of ["dir.md", "file.txt/child.md", "../project.md"]) expect(warnings.join("\n")).toContain(`路径无效：.pinni/spec/${key}`);
+    expect(warnings[4]).toContain("路径无效：C:/rules.md");
+    expect(warnings[5]).toContain("路径无效：.pinni/spec/file.txt");
+    expect(missingPrdSpecs(root, "目标\n- 规则： ")).toEqual([expect.stringMatching(/第 2 行.*缺少/)]);
     const task = createTask(root, { id: "draft", title: "Draft", actor: "Alice", prd });
     expect(readTask(root, "draft").prd).toBe(task.prd);
     expect(listSessions(root)).toEqual([]);
@@ -77,6 +118,84 @@ describe("task storage", () => {
     expect(() => createTask(root, { id, title: "A", actor: "alice" })).toThrow();
   });
   it("normalizes LF revisions", () => { expect(hash("a\r\nb")).toBe(hash("a\nb")); });
+});
+
+describe("archive", () => {
+  it.each(["quick", "standard"] as const)("keeps %s documents, attachments and original trace bytes readable but immutable", (format) => {
+    const id = "history";
+    const spec = ".pinni/spec/旧 口径.md";
+    const old = ".pinni/spec/next.md";
+    writeAtomic(root, spec, "FUSION_RULE");
+    writeAtomic(root, old, "NEXT_BODY");
+    const window = { platform: "codex", nativeId: "window", defaultActor: () => "Alice" };
+    const { task, session } = createAndStartTask(root, {
+      id, format, title: "History", prd: `验收：原样保留\n参考 ${old}`, plan: "PRIVATE_PLAN",
+    }, window);
+    const saved = updateTask(root, id, { expectedRevision: task.revision, metadata: { custom: { zero: 0 }, specs: [spec] } });
+    const evidence = { changed: "src/change.ts", checks: ["PRIVATE_CHECK"], notes: { unknown: true } };
+    const input: CheckpointInput = {
+      schemaVersion: 1, type: "verify", key: "first", summary: "PRIVATE_REPORT", expectedRevision: saved.revision, evidence,
+    };
+    const event = checkpoint(root, id, { session, input, collected: { baseCommit: "old-base" } });
+    const closed = cancelTask(root, id, { expectedRevision: saved.revision, reason: "不再需要" });
+    const asset = Buffer.from([0, 10, 13, 255]);
+    fs.writeFileSync(path.join(root, task.directory, "data.bin"), asset);
+    const trace = `trace/${session.id}.jsonl`;
+    const original = fs.readFileSync(path.join(root, task.directory, trace));
+    const { from, to } = archiveTask(root, id);
+    expect(fs.existsSync(path.join(root, from))).toBe(false);
+    expect(listTasks(root).tasks).toEqual([]);
+    const archived = readTask(root, id);
+    expect(archived).toMatchObject({ directory: to, meta: { status: "cancelled", cancelReason: "不再需要", specs: [spec], custom: { zero: 0 } } });
+    expect(listTasks(root, true).tasks).toEqual([archived]);
+    expect(readTrace(root, id)).toEqual([event]);
+    for (const [file, text] of Object.entries(closed.files)) expect(readText(root, file.replace(from, to))).toBe(text);
+    const review = context(root, { id, view: "verify" });
+    expect(review.warnings.join()).toMatch(/归档任务只读.*context --spec/);
+    expect(JSON.stringify(review)).not.toMatch(/PRIVATE_|NEXT_BODY/);
+    expect(JSON.stringify(review)).toContain("FUSION_RULE");
+    const ref = `${to}/${trace}#1`;
+    const part = review.sections.find((item) => item.path === ref);
+    expect(part?.revision).toBe(event.revision);
+    expect(JSON.parse(part?.content ?? "{}")).toMatchObject({ files: ["src/change.ts"], collected: { baseCommit: "old-base" } });
+    const full = context(root, { session, view: "full", specs: [old] });
+    expect(JSON.stringify(full)).toContain("NEXT_BODY");
+    const audit = full.sections.find((item) => item.path === ref);
+    expect(JSON.parse(audit?.content ?? "{}")).toMatchObject({ rawEvidence: evidence, revision: event.revision });
+
+    const before = fs.readdirSync(path.join(root, ".pinni/.local/transactions"));
+    expect(() => createTask(root, { id, title: "Reuse", actor: "Alice" })).toThrow(expect.objectContaining({ code: "CONFLICT" }));
+    const expectedRevision = archived.revision;
+    for (const write of [
+      () => updateTask(root, id, { expectedRevision, prd: "rewrite" }),
+      () => startTaskSession(root, id, { expectedRevision, actor: session.actor }),
+      () => bindSession(root, session.id, id),
+      () => checkpoint(root, id, { session, input }),
+      () => checkpoint(root, id, { session, input: { ...input, type: "done", key: "new", expectedRevision } }),
+      () => expandTask(root, id, expectedRevision),
+      () => cancelTask(root, id, { expectedRevision }),
+      () => archiveTask(root, id),
+    ]) expect(write).toThrow(expect.objectContaining({ code: "TASK_ARCHIVED" }));
+    expect(fs.readdirSync(path.join(root, ".pinni/.local/transactions"))).toEqual(before);
+    expect(nativeSession(root, "codex", "window")).toEqual(session);
+    const next = createAndStartTask(root, { id: "next", title: "Next", prd: "new" }, window);
+    expect(next.session).toMatchObject({ id: session.id, task: "next" });
+    expect(readTask(root, id)).toEqual(archived);
+    expect(fs.readFileSync(path.join(root, to, "data.bin"))).toEqual(asset);
+    expect(fs.readFileSync(path.join(root, to, trace))).toEqual(original);
+  });
+
+  it("refuses ambiguous IDs instead of mixing active documents with archived evidence", () => {
+    const task = createTask(root, { id: "same", actor: "Alice", title: "Same" });
+    const closed = cancelTask(root, "same", { expectedRevision: task.revision });
+    const { from, to } = archiveTask(root, "same");
+    writeAtomic(root, `${from}/task.md`, closed.files[`${from}/task.md`]);
+    for (const action of [
+      () => readTask(root, "same"), () => context(root, { id: "same" }), () => readTrace(root, "same"),
+      () => listTasks(root, true), () => updateTask(root, "same", { expectedRevision: closed.revision, plan: "no" }),
+    ]) expect(action).toThrow(expect.objectContaining({ code: "CONFLICT" }));
+    expect(readText(root, `${from}/task.md`)).toBe(readText(root, `${to}/task.md`));
+  });
 });
 
 describe("create and start", () => {

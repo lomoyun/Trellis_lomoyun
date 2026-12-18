@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { canonicalJson, entries, hash, readText, withLock } from "./files.js";
 import { checkpointInput, LiteError, object, requiredText, type CheckpointInput, type JsonObject, type Session, type TraceEvent } from "./model.js";
-import { assertRevision, readTask, revision, taskDirectory, taskFiles } from "./tasks.js";
+import { assertRevision, locateTaskDirectory, readWritableTask, revision, taskDirectory, taskFiles } from "./tasks.js";
 import { readSession, resolveTaskSession } from "./sessions.js";
 import { changesFor, transact } from "./transactions.js";
 
@@ -18,7 +18,12 @@ function decodeEvent(value: unknown): TraceEvent {
 }
 
 export function readTrace(root: string, id: string): TraceEvent[] {
-  const dir = `${taskDirectory(id)}/trace`;
+  return readTaskTrace(root, id, locateTaskDirectory(root, id));
+}
+
+/** @internal 使用读取任务时已定位的目录，保证事件路径与任务文档一致。 */
+export function readTaskTrace(root: string, id: string, directory: string): TraceEvent[] {
+  const dir = `${directory}/trace`;
   const result: TraceEvent[] = [];
   for (const entry of entries(root, dir).sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
@@ -39,14 +44,14 @@ export function checkpoint(root: string, id: string, options: { session: Session
       ? resolveTaskSession(root, { taskId: id }).session
       : readSession(root, options.session.id);
     if (session.id !== options.session.id || session.task !== id) throw new LiteError("SESSION_MISMATCH", "Bind this session to the task first");
-    const events = readTrace(root, id);
+    const task = readWritableTask(root, id);
+    const events = readTaskTrace(root, id, task.directory);
     const requestHash = hash(canonicalJson({ input, actor: session.actor }));
     const previous = events.find((event) => event.key === input.key);
     if (previous) {
       if (previous.requestHash !== requestHash) throw new LiteError("IDEMPOTENCY_CONFLICT", "This key was used for a different request");
       return previous;
     }
-    const task = readTask(root, id);
     assertRevision(task, input.expectedRevision);
     if (input.type === "done") { task.meta.status = "done"; task.meta.updatedAt = new Date().toISOString(); }
     const snapshots = input.type === "done" ? taskFiles(task) : task.files;

@@ -1,7 +1,7 @@
 import { Command, CommanderError } from "commander";
-import { context, LiteError, object, readKnowledgeRefs, recallKnowledge, selectedSession, type Session } from "@pinni/core";
+import { context, contextBudget, CONTEXT_BUDGET, LiteError, readKnowledgeRefs, recallKnowledge, selectedSession, type Session } from "@pinni/core";
 import { adminCommands } from "./admin-commands.js";
-import { gitDiffSummary } from "./git.js";
+import { withGitDiff } from "./git.js";
 import { checkpointCommand, taskCommands } from "./task-commands.js";
 import { collect, output, runtime, wrap } from "./runtime.js";
 
@@ -23,8 +23,8 @@ export function cli(argv: string[]): void {
     .action((refs: string[], options) => wrap(program, () => readKnowledgeRefs(runtime(program).root, refs, options)));
   program.command("context [id]").option("--view <view>", "execute | verify | full").option("--budget <bytes>")
     .option("--spec <path>", "本次临时附加规范，可重复，不修改任务", collect)
-    .option("--base <commit>", "verify 视图覆盖 Git 对比基线")
-    .option("--no-git-diff", "verify 视图不附带现场 Git 改动摘要")
+    .option("--base <commit>", "仅在 verify 视图按指定基线读取现场 Git 改动")
+    .option("--no-git-diff", "即使提供 --base 也不查询 Git")
     .action((id: string | undefined, options) => wrap(program, () => {
       const env = runtime(program);
       let session: Session | undefined;
@@ -33,22 +33,10 @@ export function cli(argv: string[]): void {
         // 独立指定任务时，不要求旧机器的本地会话仍然存在。
         if (!id || !(error instanceof LiteError) || error.code !== "SESSION_NOT_FOUND") throw error;
       }
-      const result = context(env.root, { id, session, view: options.view, budget: options.budget === undefined ? undefined : Number(options.budget), specs: options.spec });
-      if (result.view !== "verify" || !result.task || options.gitDiff === false) return result;
-      let base: string | undefined = typeof options.base === "string" ? options.base : undefined;
-      if (!base) {
-        for (const section of [...result.sections].reverse()) {
-          if (!section.content || !/\.jsonl#\d+$/.test(section.path)) continue;
-          const trace = object(JSON.parse(section.content));
-          const commit = trace.collected && typeof trace.collected === "object" ? object(trace.collected).baseCommit : undefined;
-          if (typeof commit === "string" && commit.trim()) { base = commit; break; }
-        }
-      }
-      if (!base) return result;
-      const gitDiff = gitDiffSummary(env.root, base);
-      if (gitDiff) return { ...result, gitDiff };
-      if (options.base !== undefined) result.warnings.push(`无法从基线 ${String(options.base)} 读取 Git 改动范围。`);
-      return result;
+      const budget = options.budget === undefined ? contextBudget(env.root, CONTEXT_BUDGET) : Number(options.budget);
+      const result = context(env.root, { id, session, view: options.view, budget, specs: options.spec });
+      if (!result.task || result.view !== "verify" || options.base === undefined || options.gitDiff === false) return result;
+      return withGitDiff(env.root, result, options.base, budget);
     }));
   try { program.parse(argv); }
   catch (error) {

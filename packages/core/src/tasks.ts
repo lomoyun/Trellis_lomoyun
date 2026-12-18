@@ -33,8 +33,24 @@ function quickTask(text: string): { meta: TaskMeta; prd: string; plan: string } 
   return { meta: metadata(parse(match[1])), prd: match[2].slice(0, boundary.index), plan: match[2].slice(boundary.index + boundary[0].length) };
 }
 
+/** @internal 同一 ID 不能同时指向活动任务和历史副本。 */
+export function locateTaskDirectory(root: string, id: string): string {
+  const active = taskDirectory(id);
+  const archived = `${TASK_ROOT}/archive/${id}`;
+  if (!fs.existsSync(filePath(root, archived))) return active;
+  if (fs.existsSync(filePath(root, active))) throw new LiteError("CONFLICT", `活动与归档目录存在同名任务：${id}`);
+  return archived;
+}
+
 export function readTask(root: string, id: string): Task {
-  return readTaskDirectory(root, taskDirectory(id));
+  return readTaskDirectory(root, locateTaskDirectory(root, id));
+}
+
+/** @internal 写入和绑定不得沿只读查询进入归档目录。 */
+export function readWritableTask(root: string, id: string): Task {
+  const directory = locateTaskDirectory(root, id);
+  if (directory !== taskDirectory(id)) throw new LiteError("TASK_ARCHIVED", `归档任务只读：${id}`);
+  return readTaskDirectory(root, directory);
 }
 
 export function readTaskDirectory(root: string, directory: string): Task {
@@ -74,6 +90,14 @@ export function listTasks(root: string, archive = false): { tasks: Task[]; warni
     }
   }
   visit(TASK_ROOT);
+  if (archive) {
+    const ids = new Set<string>();
+    for (const task of result.tasks) {
+      const id = task.meta.id.toLowerCase();
+      if (ids.has(id)) throw new LiteError("CONFLICT", `重复的任务 ID：${task.meta.id}`);
+      ids.add(id);
+    }
+  }
   return result;
 }
 
@@ -86,30 +110,43 @@ export interface NewTask {
   plan?: string;
 }
 
+function assertPrdBoundary(prd: string, format: NewTask["format"], operation: "create" | "update"): void {
+  // Quick 的分隔符自带前导换行，正文最后一行也可能被误读成计划起点。
+  if (format === "standard" || !PLAN_BOUNDARY.test(normalize(prd + "\n"))) return;
+  throw new LiteError("INVALID_DATA", operation === "create"
+    ? "正文包含 Quick 计划分隔符，请加 --standard 分文件保存"
+    : "正文包含 Quick 计划分隔符，请先执行 task expand，再用展开后返回的 revision 更新正文");
+}
+
 export function assertTaskBrief(input: Pick<NewTask, "prd" | "format">): void {
   if (!input.prd?.trim()) throw new LiteError("INVALID_DATA", "请用 --brief 或 --prd 提供非空的任务正文");
-  // Quick 的分隔符自带前导换行，正文最后一行也可能被误读成计划起点。
-  if (input.format !== "standard" && PLAN_BOUNDARY.test(normalize(input.prd + "\n"))) {
-    throw new LiteError("INVALID_DATA", "正文包含 Quick 计划分隔符，请加 --standard 分文件保存");
-  }
+  assertPrdBoundary(input.prd, input.format, "create");
+}
+
+function initialPrd(input: NewTask): string {
+  return input.prd ?? `# ${input.title}\n\n## 目标\n\n## 范围（做 / 不做）\n\n## 硬约束\n\n## 验收标准\n\n## 参考资料\n`;
 }
 
 /** @internal 调用方持有项目锁，校验并构造文档，不单独落盘。 */
 export function prepareTask(root: string, input: NewTask): Omit<Task, "revision" | "files"> {
   const id = safeName(input.id ?? randomUUID());
   const directory = taskDirectory(id);
-  if (listTasks(root, true).tasks.some((task) => task.meta.id.toLowerCase() === id.toLowerCase())) throw new LiteError("CONFLICT", `Task ID already exists: ${id}`);
+  if (locateTaskDirectory(root, id) !== directory || listTasks(root, true).tasks.some((task) => task.meta.id.toLowerCase() === id.toLowerCase())) {
+    throw new LiteError("CONFLICT", `Task ID already exists: ${id}`);
+  }
   if (entries(root, directory).length) throw new LiteError("CONFLICT", `Directory is not empty: ${directory}`);
   const now = new Date().toISOString();
   const meta: TaskMeta = { schemaVersion: 1, id, title: requiredText(input.title, "title"), creator: requiredText(input.actor, "actor"), owner: input.actor, status: "draft", createdAt: now, updatedAt: now };
   return {
     directory, meta, format: input.format ?? "quick",
-    prd: input.prd ?? `# ${input.title}\n\n## 目标\n\n## 范围（做 / 不做）\n\n## 硬约束\n\n## 验收标准\n\n## 参考资料\n`,
+    prd: initialPrd(input),
     plan: input.plan ?? "- [ ] S1: 实现并验证\n",
   };
 }
 
 export function createTask(root: string, input: NewTask): Task {
+  // 加锁会补齐 .pinni/.gitignore，先检查草稿正文（含标题生成的模板）。
+  assertPrdBoundary(initialPrd(input), input.format, "create");
   return withLock(root, "project", () => {
     const task = prepareTask(root, input);
     transact(root, changesFor(root, taskFiles(task)));
@@ -130,8 +167,9 @@ export interface TaskUpdate {
 
 export function updateTask(root: string, id: string, input: TaskUpdate): Task {
   return withLock(root, "project", () => {
-    const task = readTask(root, id);
+    const task = readWritableTask(root, id);
     assertRevision(task, input.expectedRevision);
+    if (input.prd !== undefined) assertPrdBoundary(input.prd, task.format, "update");
     const patch = input.metadata ?? {};
     for (const field of ["id", "schemaVersion", "creator", "createdAt"]) {
       if (field in patch && patch[field] !== task.meta[field]) throw new LiteError("IMMUTABLE_FIELD", field);
@@ -146,7 +184,7 @@ export function updateTask(root: string, id: string, input: TaskUpdate): Task {
 
 export function expandTask(root: string, id: string, expected: string): Task {
   return withLock(root, "project", () => {
-    const task = readTask(root, id);
+    const task = readWritableTask(root, id);
     assertRevision(task, expected);
     if (task.format === "standard") return task;
     for (const name of ["task.json", "prd.md", "plan.md"]) {
@@ -160,7 +198,7 @@ export function expandTask(root: string, id: string, expected: string): Task {
 
 export function cancelTask(root: string, id: string, input: { expectedRevision: string; reason?: string }): Task {
   return withLock(root, "project", () => {
-    const task = readTask(root, id);
+    const task = readWritableTask(root, id);
     assertRevision(task, input.expectedRevision);
     if (task.meta.status === "done" || task.meta.status === "cancelled") {
       throw new LiteError("INVALID_STATUS", "已完成或已取消的任务不能取消");
@@ -188,7 +226,7 @@ function assertNoSymlinks(root: string, dir: string): void {
 export function archiveTask(root: string, id: string): { id: string; from: string; to: string } {
   return withLock(root, "project", () => {
     const safeId = safeName(id);
-    const task = readTask(root, safeId);
+    const task = readWritableTask(root, safeId);
     if (task.meta.status !== "done" && task.meta.status !== "cancelled") {
       throw new LiteError("INVALID_STATUS", "只能归档已完成或已取消的任务");
     }
