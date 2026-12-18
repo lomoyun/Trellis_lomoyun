@@ -1,65 +1,40 @@
-<!-- TRELLIS:START -->
-# Trellis Instructions
+# Pinni development
 
-These instructions are for AI assistants working in this project.
+This repository implements Pinni on the Lite fork. See docs/contracts.md.
+Use one main agent by default. No prescribed thinking method, workflow phases,
+raw-chat retrieval, subprocess workers or public publishing.
 
-This project is managed by Trellis. The working knowledge you need lives under `.trellis/`:
+- Core owns task/storage/context/knowledge contracts; CLI owns args/templates/Git.
+- Read docs/contracts.md before changing persistence or integration contracts.
+- Retain unknown task metadata and all user attachments during migration.
+- Use relative POSIX paths and LF-normalized content revisions.
+- Never overwrite user edits silently. Mutations use atomic writes and a lock.
+- Read-only/native plan mode must have no persistence or Git side effects.
+- Run pnpm lint, pnpm typecheck, pnpm test and the packed CLI smoke test.
+- Distinguish test evidence, live-host acceptance, task done, commit and push.
+- Preserve LICENSE, COPYRIGHT and upstream commit provenance.
 
-- `.trellis/workflow.md` — development phases, when to create tasks, skill routing
-- `.trellis/spec/` — package- and layer-scoped coding guidelines (read before writing code in a given layer)
-- `.trellis/workspace/` — per-developer journals and session traces
-- `.trellis/tasks/` — active and archived tasks (PRDs, research, jsonl context)
+Use the shared Task / PRD / Plan / per-session Trace model for project history.
+Record decisions and verification outcomes, not private reasoning or raw chats.
 
-If a Trellis command is available on your platform (e.g. `/trellis:finish-work`, `/trellis:continue`), prefer it over manual steps. Not every platform exposes every command.
+<!-- PINNI:START -->
+# Pinni 协作约定
 
-If you're using Codex or another agent-capable tool, additional project-scoped helpers may live in:
-- `.agents/skills/` — reusable Trellis skills
-- `.codex/agents/` — optional custom subagents
+默认用简明中文，跟随用户语言。先说结果，再说依据和下一步。
 
-Managed by Trellis. Edits outside this block are preserved; edits inside may be overwritten by a future `trellis update`.
+## 什么时候不用 Pinni
+问答、排查、审阅、讨论、单独验证或已授权 Git 操作，及可一次改完并验证的低风险小修，直接做。只读或计划阶段不写状态、不动 Git，用 --read-only。业务规则与关键决策按需记录；PRD 单独写一行“规则：.pinni/spec/口径.md”即可带入。
 
-<!-- TRELLIS:END -->
+## 什么时候建 Task
+独立交付、跨模块或重要契约变更、接力或独立验收时建任务。仅复用范围和验收一致的未结束任务。普通任务两次调用：
+1. pinni task new "标题" --id <id> --start --brief "目标、范围、验收标准"
+2. 实施并验证后，pinni task finish <id> --expect <task.revision> --summary "结果" --check "实跑检查及结果" --changed <路径> --text
 
-<!-- gitnexus:start -->
-# GitNexus — Code Intelligence
+预审计划、指定视图或声明代码归属时分步 new → start。复用已有上下文、创建或更新返回的 revision 和仍有效的验证证据；手改文档或冲突后用 task show 核对。列表用 pinni task list --text。
+主 Agent 按风险验证，不默认专审、全测或派发。随改随清本次冗余，不扩大重构。
 
-This project is indexed by GitNexus as **Trellis** (14336 symbols, 20870 relationships, 300 execution flows). Use the GitNexus MCP tools to understand code, assess impact, and navigate safely.
-
-> Index stale? Run `node .gitnexus/run.cjs analyze` from the project root — it auto-selects an available runner. No `.gitnexus/run.cjs` yet? `npx gitnexus analyze` (npm 11 crash → `npm i -g gitnexus`; #1939).
-
-## Always Do
-
-- **MUST run impact analysis before editing any symbol.** Before modifying a function, class, or method, run `impact({target: "symbolName", direction: "upstream"})` and report the blast radius (direct callers, affected processes, risk level) to the user.
-- **MUST run `detect_changes()` before committing** to verify your changes only affect expected symbols and execution flows. For regression review, compare against the default branch: `detect_changes({scope: "compare", base_ref: "main"})`.
-- **MUST warn the user** if impact analysis returns HIGH or CRITICAL risk before proceeding with edits.
-- When exploring unfamiliar code, use `query({query: "concept"})` to find execution flows instead of grepping. It returns process-grouped results ranked by relevance.
-- When you need full context on a specific symbol — callers, callees, which execution flows it participates in — use `context({name: "symbolName"})`.
-
-## Never Do
-
-- NEVER edit a function, class, or method without first running `impact` on it.
-- NEVER ignore HIGH or CRITICAL risk warnings from impact analysis.
-- NEVER rename symbols with find-and-replace — use `rename` which understands the call graph.
-- NEVER commit changes without running `detect_changes()` to check affected scope.
-
-## Resources
-
-| Resource | Use for |
-|----------|---------|
-| `gitnexus://repo/Trellis/context` | Codebase overview, check index freshness |
-| `gitnexus://repo/Trellis/clusters` | All functional areas |
-| `gitnexus://repo/Trellis/processes` | All execution flows |
-| `gitnexus://repo/Trellis/process/{name}` | Step-by-step execution trace |
-
-## CLI
-
-| Task | Read this skill file |
-|------|---------------------|
-| Understand architecture / "How does X work?" | `.claude/skills/gitnexus/gitnexus-exploring/SKILL.md` |
-| Blast radius / "What breaks if I change X?" | `.claude/skills/gitnexus/gitnexus-impact-analysis/SKILL.md` |
-| Trace bugs / "Why is X failing?" | `.claude/skills/gitnexus/gitnexus-debugging/SKILL.md` |
-| Rename / extract / split / refactor | `.claude/skills/gitnexus/gitnexus-refactoring/SKILL.md` |
-| Tools, resources, schema reference | `.claude/skills/gitnexus/gitnexus-guide/SKILL.md` |
-| Index, status, clean, wiki CLI commands | `.claude/skills/gitnexus/gitnexus-cli/SKILL.md` |
-
-<!-- gitnexus:end -->
+## 中立接力
+用 pinni context <id> 接手，next 仅供参考；独立验收加 --view verify，对照验收标准与实际 diff。只记目标、约束、改动、实测结果、阻塞和待办，不写私密思考、原始聊天、个人偏好或密钥。
+复杂协作按需看 pinni guide collaboration --text。子 Agent 禁改 .pinni/、禁止提交推送、禁止递归派发。
+保留用户修改，仅按授权提交，不自行授予自动提交权限，未经明确要求不主动 push。分开报告验证、任务状态、提交和推送。
+<!-- PINNI:END -->

@@ -1,168 +1,109 @@
-<p align="center">
-<picture>
-<source srcset="assets/trellis.png" media="(prefers-color-scheme: dark)">
-<source srcset="assets/trellis.png" media="(prefers-color-scheme: light)">
-<img src="assets/trellis.png" alt="Trellis Logo" width="500" style="image-rendering: -webkit-optimize-contrast; image-rendering: crisp-edges;">
-</picture>
-</p>
+# Pinni（小图钉）
 
-<p align="center">
-<strong>An out-of-the-box engineering framework for AI coding.</strong><br/>
-<sub>AI writes code fast, but every session it starts from scratch — no memory of your project, your conventions, or your team's requirements. Trellis persists specs, tasks, and memory into your repo, so any coding agent works to your engineering standards.</sub>
-</p>
+Pinni 是我基于开源项目 [Trellis](https://github.com/mindfold-ai/trellis) 二次开发的轻量协作工具。它把项目规则、任务和验证记录留在代码仓库里，让 AI **换个窗口也能接着干**。
 
-<p align="center">
-<a href="./README_CN.md">简体中文</a> •
-<a href="https://docs.trytrellis.app/">Docs</a> •
-<a href="https://docs.trytrellis.app/start/install-and-first-task">Quick Start</a> •
-<a href="https://docs.trytrellis.app/advanced/multi-platform">Supported Platforms</a> •
-<a href="https://docs.trytrellis.app/start/real-world-scenarios">Use Cases</a>
-</p>
+> 「继续做 `export-zero`。先告诉我上次改了什么，还有哪些情况没验证。」
 
-<p align="center">
-<a href="https://www.npmjs.com/package/@mindfoldhq/trellis"><img src="https://img.shields.io/npm/v/@mindfoldhq/trellis.svg?style=flat-square&color=2563eb" alt="npm version" /></a>
-<a href="https://www.npmjs.com/package/@mindfoldhq/trellis"><img src="https://img.shields.io/npm/dw/@mindfoldhq/trellis?style=flat-square&color=cb3837&label=downloads" alt="npm downloads" /></a>
-<a href="https://github.com/mindfold-ai/Trellis/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-16a34a.svg?style=flat-square" alt="license" /></a>
-<a href="https://github.com/mindfold-ai/Trellis/stargazers"><img src="https://img.shields.io/github/stars/mindfold-ai/Trellis?style=flat-square&color=eab308" alt="stars" /></a>
-<a href="https://docs.trytrellis.app/"><img src="https://img.shields.io/badge/docs-trytrellis.app-0f766e?style=flat-square" alt="docs" /></a>
-<a href="https://discord.com/invite/tWcCZ3aRHc"><img src="https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord" /></a>
-<a href="https://github.com/mindfold-ai/Trellis/issues"><img src="https://img.shields.io/github/issues/mindfold-ai/Trellis?style=flat-square&color=e67e22" alt="open issues" /></a>
-<a href="https://github.com/mindfold-ai/Trellis/pulls"><img src="https://img.shields.io/github/issues-pr/mindfold-ai/Trellis?style=flat-square&color=9b59b6" alt="open PRs" /></a>
-<a href="https://deepwiki.com/mindfold-ai/Trellis"><img src="https://img.shields.io/badge/Ask-DeepWiki-blue?style=flat-square" alt="Ask DeepWiki" /></a>
-<a href="https://chatgpt.com/?q=Explain+the+project+mindfold-ai/Trellis+on+GitHub"><img src="https://img.shields.io/badge/Ask-ChatGPT-74aa9c?style=flat-square&logo=openai&logoColor=white" alt="Ask ChatGPT" /></a>
-</p>
+新窗口可以按任务 ID 找到原始需求、适用的业务规则和上次的检查结果。你不用翻找旧聊天，也不用把需求重新讲一遍。
 
-<p align="center">
-<img src="assets/trellis-demo.gif" alt="Trellis workflow demo" width="100%">
-</p>
+## 项目来源
 
-## Why Trellis?
+Trellis 开源后，我（[lomoyun](https://github.com/lomoyun)）从 [Trellis 0.6.16（`88f48344`）](https://github.com/mindfold-ai/trellis/commit/88f4834449da9b4f607ec05e322408a0aa66f2ce) 开始独立开发和维护 Pinni。它不是 Trellis 的官方版本。
 
-| Capability | What it changes |
-| --- | --- |
-| **Auto-injected specs** | Write conventions once in `.trellis/spec/`, then let Trellis inject the relevant context into each session instead of repeating yourself. |
-| **Task-centered workflow** | Keep PRDs, implementation context, review context, and task status in `.trellis/tasks/` so AI work stays structured. |
-| **Project memory** | Journals in `.trellis/workspace/` preserve what happened last time, so each new session starts with real context. |
-| **Team-shared standards** | Specs live in the repo, so one person's hard-won workflow or rule can benefit the whole team. |
-| **Multi-platform setup** | Bring the same Trellis structure to 22 AI coding platforms instead of rebuilding your workflow per tool. |
+我保留了用项目文件管理规范和任务的思路，把重点放在**跨窗口接力、独立验收和历史追溯**上。日常小改动直接做，独立交付或需要交接的工作才建任务。怎么分析、怎么写代码、要不要分派给其他 Agent，交给你和所用的 AI 工具决定。
 
-## Prerequisites:
+原项目的提交历史、版权声明和许可证均已保留。详见 [上游关系](UPSTREAM.md)、[COPYRIGHT](COPYRIGHT) 和 [LICENSE](LICENSE)。
 
-- **Node.js** >= 18
-- **Python** >= 3.9
+## 从 Trellis 迁移到 Pinni
 
-## Quick Start
+**迁移交给 AI 就好。** 将这个仓库和你的业务项目放在两个独立目录，确保编程助手能访问两者并执行本地命令。在业务项目中打开 AI，替换下面的路径后发给它：
 
-```bash
-# 1. Install Trellis
-npm install -g @mindfoldhq/trellis@latest
-
-# 2. Initialize in your repo
-trellis init -u your-name
-
-# 3. Or initialize with the platforms you actually use
-trellis init --cursor --opencode --codex -u your-name
+```text
+请把当前项目从 Trellis 迁移到 Pinni。Pinni 源码在「填入 Pinni 源码目录」。
+先确认旧工具已停止写入，当前工作有可恢复的备份。用 Pinni 自带的迁移脚本做只读预览，
+告诉我会改动哪些文件、有哪些冲突。等我确认后再迁移。
+保留项目规范、历史任务、附件和自定义规则。迁移后检查项目状态，抽查一个旧任务，
+列出改动和未解决的问题。不要替我提交或推送。
 ```
 
-See the [Quick Start](https://docs.trytrellis.app/start/install-and-first-task) and [Supported Platforms](https://docs.trytrellis.app/advanced/multi-platform) guides for setup details.
+AI 会用本仓库的 [迁移脚本](scripts/migrate.mjs) 将业务项目中的 `.trellis/`（或早期的 `.tll/`）迁到 `.pinni/`。如果已经有 `.pinni/`，先核对两边的内容，不要覆盖。
 
-## How to Use
+**验收时**，让 AI 展示一条你熟悉的旧需求和对应的执行计划，确认项目规范、附件仍在，且 Git 已忽略 `.pinni/.local/`。旧的自动提交授权不会沿用。
 
-The workflow is simple:
+**新项目无需迁移。** 直接告诉 AI：「请用 Pinni 初始化当前项目，保留已有的团队规则，不安装 Hook，不开启自动提交。完成后告诉我如何在新窗口接手任务。」
 
-1. **Describe what you want** in natural language.
-2. **Brainstorm** with the AI one question at a time until the PRD is clear, then implementation begins.
-3. **Let it run** — the AI calls Trellis Implement and auto-checks the result against specs, lint, type-check, and tests.
-4. **Type `/trellis:finish-work`** when the work is done or the session context fills up. Trellis archives the task and updates journals.
+> 环境要求：Node.js 20+、pnpm 10 和 Git。依赖安装和构建在 Pinni 源码目录进行，业务项目不需要引入 Pinni 作为代码依赖。
 
-## How It Works
+## 平时怎么用
 
-Trellis runs a 4-phase loop with auto-invoked skills and sub-agents:
+以一个导出问题为例：报表把数值 `0` 显示成了空白，用户分不清是「测量结果为零」还是「没有测量数据」。
 
-1. **Plan** — `trellis-brainstorm` walks through requirements one question at a time and writes `prd.md`. Research-heavy items go to a `trellis-research` sub-agent. The result is curated specs + research files referenced from `implement.jsonl` / `check.jsonl`.
-2. **Implement** — a `trellis-implement` sub-agent writes code from the PRD with the curated context auto-injected, no git commit.
-3. **Verify** — a `trellis-check` sub-agent reviews the diff against specs and runs lint, type-check, and tests, self-fixing where it can.
-4. **Finish** — a final check runs, then `trellis-update-spec` promotes new learnings back into `.trellis/spec/` so the next session starts smarter.
+| 场景 | 你可以这样告诉 AI | Pinni 如何配合 |
+| --- | --- | --- |
+| 先排查 | 「找出零值丢失的位置，先别改。」 | 直接分析，无需建任务。 |
+| 开始修改 | 「建任务 `export-zero` 并修复导出。零值显示为 0，缺失值仍留空，单位不变。」 | 记录需求与验收标准，绑定当前会话。 |
+| 换窗口接手 | 「继续 `export-zero`，先看已试方案和剩余问题。」 | 读取任务、相关规则和最近进展，避免重复尝试。 |
+| 独立验收 | 「独立验收 `export-zero`。用修改前的提交作基线，验证零值、空值和单位。」 | 隐藏前任的结论与建议，提供验收条件和核验线索。AI 对照实际改动并运行检查。 |
+| 收尾或追溯 | 「记录实测结果和没测的情况，完成任务。以后按原 ID 查记录。」 | 保存证据。已结束的任务可按需归档，归档后仍能只读查询。 |
 
-## Resources
+普通独立任务通常只需 AI 在**开工和收尾时各调用一次** Pinni。中途要换人、遇到阻塞或有值得保留的实验结果，再补一条记录。问答、讨论、审阅和一次能改完并验证的低风险小修，都可以零调用。
 
-| Need                            | Link                                                                           |
-| ------------------------------- | ------------------------------------------------------------------------------ |
-| Install Trellis in a repo       | [Quick Start](https://docs.trytrellis.app/start/install-and-first-task)        |
-| Understand platform differences | [Supported Platforms](https://docs.trytrellis.app/advanced/multi-platform)     |
-| See the workflow in practice    | [Real-World Scenarios](https://docs.trytrellis.app/start/real-world-scenarios) |
-| Start from spec templates       | [Spec Templates](https://docs.trytrellis.app/templates/specs-index)            |
-| Track releases                  | [Changelog](https://docs.trytrellis.app/changelog)                             |
+## 项目架构
 
-## FAQ
+Pinni 是一套运行在本地的 TypeScript 工具。AI 通过命令行读写项目文件，不需要常驻服务、单独的数据库或聊天记录访问权限。
 
-<details>
-<summary><strong>How is Trellis different from <code>CLAUDE.md</code>, <code>AGENTS.md</code>, or <code>.cursorrules</code>?</strong></summary>
+```text
+你和 AI 编程工具
+    │  提出目标、修改代码、执行验证
+    ▼
+Pinni CLI  ─── 按需读取 Git 改动、安装项目模板、接收只读 Hook
+    │
+    ▼
+Pinni Core ─── 管理任务与会话、选择上下文、检索规则、记录证据
+    │
+    ▼
+业务项目中的 .pinni/  ─── 共享文件可随 Git 流转，本机状态独立保存
+```
 
-Those files are useful entry points, but they tend to become monolithic. Trellis adds scoped specs, task PRDs, workflow gates, workspace memory, and platform-aware generated files around them.
+- [CLI](packages/cli/src/) 负责命令、输出、模板和宿主集成。构建后可从 [命令行入口](packages/cli/bin/pinni.js) 运行。Codex、Claude Code、Cursor 可选用只读 Hook，默认不安装。
+- [Core](packages/core/src/) 负责文件读写和业务规则。更新任务或记录检查点前核对任务版本，遇到并发修改时提示重新读取，避免旧窗口覆盖新内容。
+- **存储**使用 Markdown、JSON 和按行记录事件的 JSONL。团队可以直接查看内容，通过 Git 对比版本。
 
-</details>
+## 项目怎么管理
 
-<details>
-<summary><strong>Is Trellis only for Claude Code?</strong></summary>
+### 长期规则、当前需求和执行结果分开存
 
-No. Trellis is a project layer that works across multiple coding agents and IDEs.
+| 内容 | 保存位置 | 谁来维护 |
+| --- | --- | --- |
+| 团队开发习惯、提交规范 | `AGENTS.md` 的 Pinni 受管区块之外 | 团队约定，AI 按约定执行 |
+| 项目背景、验证命令、全局硬约束 | `.pinni/project.md` | 项目负责人确认，AI 按需更新 |
+| 可复用的业务规则、兼容要求和决策依据 | `.pinni/spec/` | 团队确认后写入，任务按需引用 |
+| 本次目标、范围、验收标准和计划 | `.pinni/tasks/<id>/` | AI 根据确认的需求维护 |
+| 修改记录、已试方案、检查结果和未验证项 | 任务目录下的 `trace/<会话>.jsonl` | AI 记录事实，Pinni 保存文档快照 |
+| 本机用户、窗口绑定、授权和恢复记录 | `.pinni/.local/` | Pinni 本地维护，不随 Git 共享 |
 
-</details>
+例如，「零值与缺失值必须区分」如果适用于所有报表，就写进 `.pinni/spec/报表/数据口径.md`。需要这条规则的任务，在需求正文中单独写一行：
 
-<details>
-<summary><strong>Is Trellis for solo developers or teams?</strong></summary>
+```text
+规则：.pinni/spec/报表/数据口径.md
+```
 
-Both. Solo developers use it for memory and repeatable workflow. Teams get the larger benefit: shared standards, task boundaries, reviewable context, and platform portability.
+接手时会带入这份规则。普通文字里提到某个文件不会自动加载它。要查其他规范，让 AI 按关键词检索即可。
 
-</details>
+### 一个任务对应一个可独立验收的结果
 
-<details>
-<summary><strong>Do I have to write every spec file manually?</strong></summary>
+默认用一份 `task.md` 保存需求和计划；复杂任务可以展开为 `task.json`、`prd.md` 和 `plan.md`。同一个结果的修复与复测留在原任务下，新增交付目标再开新任务。
 
-No. Many teams start by letting AI draft specs from existing code and then tighten the important parts by hand. Trellis works best when you keep the high-signal rules explicit and versioned.
+任务可以处于草稿、进行中、阻塞、已完成或已取消状态。**完成状态不等于验证通过**，要看实际检查结果和未验证项。取消时可保留原因；已完成或已取消的任务可移入 `.pinni/tasks/archive/`，默认列表不再显示。
 
-</details>
+### 接手、验收和审计读不同的内容
 
-<details>
-<summary><strong>Can teams use this without constant conflicts?</strong></summary>
+- **接手（`execute`）**：读取需求、计划、适用规则、最近进展和交接建议。
+- **验收（`verify`）**：按验收标准独立判断，不看前任的计划和自报检查结论。需要现场 Git 对比时，由 AI 显式指定实际基线（`--base`），默认不查询 Git。
+- **审计（`full`）**：查阅各会话的事件、原始证据与引用。默认上下文预算为 16 KiB，放不下的正文保留引用，便于回到原文件核对。
 
-Yes. Personal workspace journals stay separate per developer, while shared specs and tasks stay in the repo where they can be reviewed and improved like any other project artifact.
+同一工作区可以直接接力。跨设备时，先通过 Git 同步需要共享的任务和规范，再让新窗口按任务 ID 接手。**提交和推送由你决定**，Pinni 默认关闭自动提交，不会自动推送。
 
-</details>
+---
 
-<details>
-<summary><strong>Can I temporarily compare a project with and without Trellis?</strong></summary>
-
-Yes. `trellis ablate` temporarily removes all supported project-owned Trellis
-surfaces after creating a verified recovery transaction outside the project.
-Start a fresh agent session for the comparison, then run `trellis restore` to
-recover the exact prior state. Use `--dry-run` to preview either operation.
-The private recovery transaction includes exact `.trellis` task, spec, and
-workspace bytes, which may contain user-authored sensitive text, and is kept
-until restore verifies successfully.
-
-This is different from `trellis uninstall` (permanent removal) and
-`TRELLIS_HOOKS=0` (hooks only). Ablation does not launch agents, manage
-worktrees, hide Git changes, or remove the global CLI, channel logs, or host
-transcripts. If a managed path changes while ablated, restore refuses all
-writes until the conflict is resolved.
-
-</details>
-
-## Star History
-
-[![Star History Chart](https://star-history.dera.page/svg?repos=mindfold-ai/Trellis&type=Date)](https://star-history.dera.page/#mindfold-ai/Trellis&Date)
-
-## Community & Resources
-
-- [Official Docs](https://docs.trytrellis.app/)
-- [GitHub Issues](https://github.com/mindfold-ai/Trellis/issues)
-- [Discord](https://discord.com/invite/tWcCZ3aRHc)
-- [Tech Blog](https://docs.trytrellis.app/blog)
-
-<p align="center">
-<a href="https://github.com/mindfold-ai/Trellis">Official Repository</a> •
-<a href="https://github.com/mindfold-ai/Trellis/blob/main/LICENSE">AGPL-3.0 License</a> •
-Built by <a href="https://github.com/mindfold-ai">Mindfold</a>
-</p>
+进一步阅读：[存储与命令契约](docs/contracts.md) · [宿主与 Hook](docs/platforms.md) · [Next Lite 验收记录](docs/next-lite-verification.md)
